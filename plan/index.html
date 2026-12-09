@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ITREM — Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style type="text/tailwindcss">
+    @theme {
+      --color-canvas: #E9E6E3;
+      --color-shell: #F1EFED;
+      --color-surface: #F7F6F5;
+      --color-surface-2: #FFFFFF;
+      --color-line: #E4E1DE;
+      --color-ink: #1A1A1A;
+      --color-ink-2: #4A4744;
+      --color-muted: #8C8884;
+      --color-primary: #111111;
+      --color-primary-fg: #FFFFFF;
+      --color-info-bg: #E3E8FB;    --color-info-fg: #4B5FD1;
+      --color-success-bg: #DDF1E6; --color-success-fg: #2E8B57;
+      --color-danger-bg: #F8DEDE;  --color-danger-fg: #C8463F;
+      --color-warning-bg: #F8EBD3; --color-warning-fg: #B7791F;
+      --color-neutral-bg: #ECEAE8; --color-neutral-fg: #6B6763;
+      --color-wa: #DCF8C6; --color-wa-bg: #EFE7DD;
+      --font-sans: "Outfit", "Inter", ui-sans-serif, system-ui, sans-serif;
+      /* font 1.2x (design.md §2.2) */
+      --text-xs: 14px;  --text-xs--line-height: 19px;
+      --text-sm: 17px;  --text-sm--line-height: 24px;
+      --text-base: 19px; --text-base--line-height: 29px;
+      --text-lg: 22px;  --text-lg--line-height: 32px;
+      --radius-card: 18px;
+      --radius-ctrl: 12px;
+    }
+    @layer components {
+      .btn-primary { @apply inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-ctrl bg-primary text-primary-fg text-sm font-medium transition hover:bg-black/80 disabled:opacity-40 cursor-pointer; }
+      .btn-secondary { @apply inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-ctrl bg-surface-2 border border-line text-ink text-sm transition hover:bg-shell cursor-pointer; }
+      .btn-danger { @apply inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-ctrl bg-danger-bg text-danger-fg text-sm font-medium transition hover:brightness-95 cursor-pointer; }
+      .btn-icon { @apply grid place-items-center size-12 rounded-ctrl bg-surface text-ink-2 transition hover:bg-surface-2 hover:text-ink cursor-pointer; }
+      .card { @apply bg-surface rounded-card border border-line p-5; }
+      .badge { @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium leading-[17px] whitespace-nowrap; }
+      .b-info { @apply bg-info-bg text-info-fg; }
+      .b-success { @apply bg-success-bg text-success-fg; }
+      .b-danger { @apply bg-danger-bg text-danger-fg; }
+      .b-warning { @apply bg-warning-bg text-warning-fg; }
+      .b-neutral { @apply bg-neutral-bg text-neutral-fg; }
+      .nav-item { @apply flex items-center gap-3 h-12 min-w-12 px-3 shrink-0 rounded-ctrl text-muted whitespace-nowrap transition hover:bg-surface-2 hover:text-ink cursor-pointer; }
+      .nav-item.active { @apply bg-surface-2 text-ink border border-line; }
+      .input { @apply w-full h-12 rounded-ctrl bg-surface-2 border border-line px-3 text-[16px] text-ink outline-none transition focus:border-ink/40 focus:ring-2 focus:ring-ink/10; }
+      .label { @apply block text-xs text-ink-2 mb-1.5; }
+      .th { @apply font-normal py-2 px-2 text-xs text-muted text-left whitespace-nowrap; }
+      .td { @apply py-3 px-2 align-middle; }
+      .progress { @apply h-1.5 w-full rounded-full bg-line overflow-hidden; }
+      .progress > span { @apply block h-full rounded-full bg-ink; }
+      .chip { @apply inline-flex items-center gap-1 h-7 px-2 rounded-md text-[13px] border; }
+    }
+    body { font-feature-settings: "tnum"; }
+    [data-lucide] { stroke-width: 1.75; }
+  </style>
+</head>
+
+<body class="bg-shell font-sans text-ink-2 text-[16px] antialiased">
+  <div class="min-h-screen p-4 lg:p-6">
+
+    <!-- ===== Topbar ===== -->
+    <header class="flex flex-wrap items-center gap-3 lg:gap-6">
+      <button id="nav-toggle" class="btn-icon hidden md:grid shrink-0" onclick="toggleNav()" aria-controls="nav"></button>
+      <a href="#" onclick="go('dashboard')" class="flex items-center gap-2.5 lg:w-[240px] shrink-0">
+        <span class="grid place-items-center size-11 rounded-xl bg-primary text-primary-fg"><i data-lucide="bell-ring" class="size-[22px]"></i></span>
+        <span class="text-lg font-medium text-ink tracking-tight">ITREM</span>
+        <span class="badge b-neutral">prototype</span>
+      </a>
+
+      <label class="relative flex-1 max-w-lg hidden md:block">
+        <i data-lucide="search" class="size-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"></i>
+        <input id="search" type="search" placeholder="Cari item, vendor, PIC, no. invoice..." oninput="onSearch(this.value)"
+               class="w-full h-12 rounded-ctrl bg-surface pl-10 pr-3 text-[16px] text-ink placeholder:text-muted outline-none border border-transparent focus:border-ink/20 focus:bg-surface-2 transition" />
+      </label>
+
+      <!-- Simulasi tanggal -->
+      <div class="ml-auto flex items-center gap-2 bg-surface rounded-ctrl p-1 pl-3">
+        <i data-lucide="flask-conical" class="size-5 text-muted"></i>
+        <span class="text-xs text-muted hidden sm:inline">Hari ini (simulasi)</span>
+        <input id="today-input" type="date" class="h-10 rounded-lg bg-surface-2 border border-line px-2 text-xs text-ink" onchange="setToday(this.value)" />
+        <button class="btn-primary h-10 px-3 text-xs" onclick="nextDay()" title="Maju 1 hari, lalu jalankan pengecekan & worker"><i data-lucide="fast-forward" class="size-4"></i>+1 hari</button>
+      </div>
+
+      <button class="btn-icon relative" onclick="go('whatsapp')" aria-label="Antrean WhatsApp">
+        <i data-lucide="bell" class="size-[22px]"></i>
+        <span id="bell-dot" class="hidden absolute -top-1 -right-1 min-w-6 h-6 px-1 rounded-full bg-danger-fg text-white text-[12px] grid place-items-center ring-2 ring-shell"></span>
+      </button>
+      <div class="flex items-center gap-2.5">
+        <span class="grid place-items-center size-11 rounded-full bg-neutral-bg text-ink font-medium text-sm">BF</span>
+        <div class="hidden xl:block leading-tight">
+          <p class="text-sm font-medium text-ink">Bariq Fajar</p>
+          <p class="text-[13px] text-muted">IT Administrator</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="mt-6 flex flex-col md:flex-row gap-4 md:gap-6">
+      <!-- ===== Sidebar ===== -->
+      <nav id="nav" class="flex md:flex-col gap-2.5 shrink-0 overflow-x-auto md:overflow-hidden md:pt-[106px] transition-[width] duration-200 ease-out motion-reduce:transition-none" aria-label="Main"></nav>
+
+      <main id="view" class="flex-1 min-w-0"></main>
+    </div>
+  </div>
+
+  <div id="drawer"></div>
+  <div id="modal"></div>
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center pointer-events-none"></div>
+
+<script>
+/* =========================================================
+   Utilities
+   ========================================================= */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const D = s => new Date(s + 'T00:00:00Z');
+const iso = d => d.toISOString().slice(0, 10);
+const addDays = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+const addMonths = (s, n) => { const d = D(s); const day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(day, last)); return iso(d); };
+const diffDays = (a, b) => Math.round((D(a) - D(b)) / 864e5);
+const fmt = s => s ? D(s).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
+const fmtLong = s => D(s).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const rp = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+const MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+const MON = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+
+/* =========================================================
+   State + seed data
+   ========================================================= */
+const KEY = 'itrem-prototype-v3'; // v3: kategori soft delete (tanpa active)
+let S;
+
+function seed() {
+  const s = {
+    seq: 100, view: 'dashboard', q: '', today: '2026-11-26', lastCheck: '2026-11-25', calMonth: '2026-11-01',
+    settings: { check_time: '09:00', overdue_interval_days: 1, group_id: '120363041234567890@g.us', wa_enabled: true, api_up: true },
+    categories: [
+      { id: 1, name: 'Software License', code: 'LIC', deleted: false },
+      { id: 2, name: 'Domain', code: 'DOM', deleted: false },
+      { id: 3, name: 'SSL Certificate', code: 'SSL', deleted: false },
+      { id: 4, name: 'Subscription', code: 'SUB', deleted: false },
+      { id: 5, name: 'Support Contract', code: 'SUP', deleted: false },
+      { id: 6, name: 'Hardware Warranty', code: 'WAR', deleted: false },
+      { id: 7, name: 'Maintenance', code: 'MNT', deleted: false },
+    ],
+    pics: ['Bariq Fajar', 'Rina Amelia', 'Dimas Pratama'],
+    items: [
+      { id: 1, name: 'SSL Wildcard *.company.co.id', category_id: 3, vendor: 'Sectigo', pic: 'Bariq Fajar', reference_no: 'SEC-88213', expiry_date: '2026-12-01', cost: 4500000, schedules: [30, 7, 1], in_progress: false, stopped: null, notes: '' },
+      { id: 2, name: 'Microsoft 365 E3 (250 seat)', category_id: 1, vendor: 'Microsoft', pic: 'Rina Amelia', reference_no: 'MS-EA-5521', expiry_date: '2026-12-20', cost: 62000000, schedules: [30, 14, 7, 1], in_progress: false, stopped: null, notes: '' },
+      { id: 3, name: 'Langganan Internet Kantor', category_id: 4, vendor: 'Biznet', pic: 'Dimas Pratama', reference_no: 'BZ-100293', expiry_date: '2026-12-15', cost: 1250000, schedules: [7, 3, 1], in_progress: false, stopped: null, notes: 'Bayar bulanan' },
+      { id: 4, name: 'Domain company.co.id', category_id: 2, vendor: 'PANDI', pic: 'Bariq Fajar', reference_no: '', expiry_date: '2026-11-24', cost: 250000, schedules: [60, 30, 7, 1], in_progress: false, stopped: null, notes: '' },
+      { id: 5, name: 'FortiGate 100F Support', category_id: 5, vendor: 'Fortinet', pic: 'Rina Amelia', reference_no: 'FG-CT-3301', expiry_date: '2027-02-10', cost: 38000000, schedules: [90, 30, 7], in_progress: true, stopped: null, notes: 'Sedang negosiasi kontrak 3 tahun' },
+      { id: 6, name: 'Dell PowerEdge R750 Warranty', category_id: 6, vendor: 'Dell', pic: 'Dimas Pratama', reference_no: 'SVC-7HX21', expiry_date: '2027-06-30', cost: 15500000, schedules: [90, 30], in_progress: false, stopped: null, notes: '' },
+      { id: 7, name: 'Adobe Creative Cloud Teams', category_id: 1, vendor: 'Adobe', pic: 'Rina Amelia', reference_no: '', expiry_date: '2026-10-05', cost: 9800000, schedules: [30, 7], in_progress: false, stopped: { at: '2026-10-01', reason: 'Tidak dipakai lagi, pindah ke Canva Teams' }, notes: '' },
+    ],
+    payments: [], logs: [], chat: [],
+  };
+  let pid = 1;
+  for (let m = 1; m <= 11; m++) {
+    s.payments.push({ id: pid++, item_id: 3, period_month: m, period_year: 2026, invoice_no: `INV-2026-${pad(m)}-${pad(17 + m * 3, 4)}`,
+      paid_at: `2026-${pad(m)}-12`, amount: 1250000, previous_expiry_date: `2026-${pad(m)}-15`, new_expiry_date: addMonths(`2026-${pad(m)}-15`, 1), notes: '' });
+  }
+  s.payments.push({ id: pid++, item_id: 1, period_month: 12, period_year: 2025, invoice_no: 'INV-2025-12-0008', paid_at: '2025-11-28', amount: 4500000, previous_expiry_date: '2025-12-01', new_expiry_date: '2026-12-01', notes: '' });
+  s.payments.push({ id: pid++, item_id: 2, period_month: 12, period_year: 2025, invoice_no: 'INV-2025-12-0031', paid_at: '2025-12-15', amount: 60500000, previous_expiry_date: '2025-12-20', new_expiry_date: '2026-12-20', notes: '' });
+  s.payments.push({ id: pid++, item_id: 4, period_month: 11, period_year: 2025, invoice_no: 'INV-2025-11-0102', paid_at: '2025-11-20', amount: 250000, previous_expiry_date: '2025-11-24', new_expiry_date: '2026-11-24', notes: '' });
+  s.payments.push({ id: pid++, item_id: 5, period_month: 2, period_year: 2024, invoice_no: 'INV-2024-02-0005', paid_at: '2024-02-05', amount: 98000000, previous_expiry_date: '2024-02-10', new_expiry_date: '2027-02-10', notes: 'Kontrak 3 tahun' });
+  s.payments.push({ id: pid++, item_id: 7, period_month: 10, period_year: 2025, invoice_no: 'INV-2025-10-0044', paid_at: '2025-10-01', amount: 9800000, previous_expiry_date: '2025-10-05', new_expiry_date: '2026-10-05', notes: '' });
+
+  S = s;
+  // riwayat reminder yang sudah terkirim sebelum "hari ini"
+  const past = [[1, 'scheduled', 30], [1, 'scheduled', 7], [2, 'scheduled', 30], [4, 'scheduled', 60], [4, 'scheduled', 30], [4, 'scheduled', 7], [4, 'scheduled', 1], [5, 'scheduled', 90]];
+  past.forEach(([id, type, d]) => { const it = item(id); const date = addDays(it.expiry_date, -d); sendNow(createLog(it, type, d, date), date); });
+  ['2026-11-24', '2026-11-25'].forEach(date => sendNow(createLog(item(4), 'overdue', null, date), date));
+  S.logs.sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
+  S.chat.sort((a, b) => a.at.localeCompare(b.at));
+  return s;
+}
+function sendNow(log, date) { log.status = 'sent'; log.attempts = 1; log.sent_at = date + ' ' + S.settings.check_time; S.chat.push({ log_id: log.id, at: log.sent_at, text: log.message }); }
+
+function load() { try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; } if (!S) seed(); }
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function resetDemo() { if (!confirm('Reset semua data ke data contoh awal?')) return; localStorage.removeItem(KEY); seed(); save(); closeModal(); closeDrawer(); render(); toast('Data contoh dipulihkan'); }
+
+const item = id => S.items.find(i => i.id === id);
+const CAT_STYLE = { // = config/itrem.php category_styles
+  LIC: { icon: 'key-round', color: 'info' }, DOM: { icon: 'globe', color: 'success' }, SSL: { icon: 'shield-check', color: 'warning' },
+  SUB: { icon: 'repeat', color: 'neutral' }, SUP: { icon: 'file-text', color: 'info' }, WAR: { icon: 'server', color: 'neutral' },
+  MNT: { icon: 'wrench', color: 'danger' }, '*': { icon: 'tag', color: 'neutral' },
+};
+const styled = c => ({ ...c, ...(CAT_STYLE[c.code] || CAT_STYLE['*']) });
+const cat = id => { const c = S.categories.find(c => c.id === id); return c ? styled(c) : { name: '—', ...CAT_STYLE['*'] }; };
+const lastPayment = id => S.payments.filter(p => p.item_id === id).sort((a, b) => (b.period_year - a.period_year) || (b.period_month - a.period_month))[0];
+
+/* =========================================================
+   Domain logic
+   ========================================================= */
+const STATUS = {
+  active: ['Active', 'b-success'], due_soon: ['Due Soon', 'b-warning'], in_progress: ['In Progress', 'b-info'],
+  overdue: ['Overdue', 'b-danger'], stopped: ['Stopped', 'b-neutral'],
+};
+function statusOf(it, today = S.today) {
+  if (it.stopped) return 'stopped';
+  if (today >= it.expiry_date) return 'overdue';
+  if (it.in_progress) return 'in_progress';
+  const max = Math.max(...it.schedules);
+  return today >= addDays(it.expiry_date, -max) ? 'due_soon' : 'active';
+}
+const badge = st => `<span class="badge ${STATUS[st][1]}">${STATUS[st][0]}</span>`;
+
+function buildMessage(it, type, date) {
+  const days = diffDays(it.expiry_date, date);
+  const lp = lastPayment(it.id);
+  const head = type === 'overdue'
+    ? (days === 0 ? '🔴 *EXPIRED HARI INI — ITREM*' : `🔴 *OVERDUE ITREM* — lewat ${-days} hari`)
+    : `⚠️ *REMINDER ITREM* — H-${days}`;
+  const sisa = days > 0 ? `${days} hari lagi` : days === 0 ? 'hari ini' : `lewat ${-days} hari`;
+  return [head, '', `*${it.name}*`,
+    `Kategori : ${cat(it.category_id).name}`,
+    `Vendor   : ${it.vendor || '-'}`,
+    `Expired  : ${fmtLong(it.expiry_date)} (${sisa})`,
+    `Biaya    : ${rp(it.cost)}`,
+    `PIC      : ${it.pic}`,
+    `Status   : ${STATUS[statusOf(it, date)][0]}`,
+    `Bayar terakhir : ${lp ? `${MON[lp.period_month - 1]} ${lp.period_year} · ${lp.invoice_no}` : '-'}`,
+    '', `Detail: https://itrem.company.co.id/items/${it.id}`].join('\n');
+}
+
+function hasLog(itemId, type, cycle, date) { return S.logs.some(l => l.item_id === itemId && l.type === type && l.cycle_expiry_date === cycle && l.scheduled_for === date); }
+
+function createLog(it, type, days_before, date, status = 'queued', error = '') {
+  const log = { id: ++S.seq, item_id: it ? it.id : null, type, days_before, cycle_expiry_date: it ? it.expiry_date : null, scheduled_for: date,
+    target: S.settings.group_id, message: it ? buildMessage(it, type, date) : '', status, attempts: 0, error, sent_at: null };
+  S.logs.push(log);
+  return log;
+}
+
+/* reminders:check — membuat log + job, TIDAK mengirim */
+function runCheck() {
+  const today = S.today, interval = Math.max(1, +S.settings.overdue_interval_days || 1);
+  let created = 0, skipped = 0;
+  for (const it of S.items) {
+    if (it.stopped) continue;
+    const exp = it.expiry_date;
+    if (today < exp) {
+      const due = it.schedules.map(d => ({ d, send: addDays(exp, -d) }))
+        .filter(x => x.send <= today && !hasLog(it.id, 'scheduled', exp, x.send))
+        .sort((a, b) => a.d - b.d);
+      if (due.length) {
+        const [first, ...rest] = due;
+        createLog(it, 'scheduled', first.d, first.send); created++;
+        rest.forEach(x => { createLog(it, 'scheduled', x.d, x.send, 'cancelled', 'Dilewati (catch-up): hanya jadwal terdekat yang dikirim'); skipped++; });
+      }
+    } else {
+      const late = diffDays(today, exp);
+      if (late % interval === 0 && !hasLog(it.id, 'overdue', exp, today)) { createLog(it, 'overdue', null, today); created++; }
+    }
+  }
+  S.lastCheck = today;
+  return { created, skipped };
+}
+
+/* queue:work — memproses job WhatsApp */
+function runWorker() {
+  let sent = 0, retry = 0, failed = 0, cancelled = 0, paused = 0;
+  for (const log of S.logs.filter(l => l.status === 'queued')) {
+    const it = log.item_id ? item(log.item_id) : null;
+    if (log.type !== 'test' && (!it || it.stopped || it.expiry_date !== log.cycle_expiry_date)) {
+      log.status = 'cancelled'; log.error = 'Item sudah dibayar / di-stop sebelum pesan terkirim'; cancelled++; continue;
+    }
+    if (!S.settings.wa_enabled) { log.error = 'Pengiriman WhatsApp dijeda oleh Admin — job tetap di antrean'; paused++; continue; }
+    log.attempts++;
+    if (!S.settings.api_up) {
+      log.error = `API WhatsApp tidak merespons (percobaan ke-${log.attempts})`;
+      if (diffDays(S.today, log.scheduled_for) >= 1) { log.status = 'failed'; log.error += ' — lewat 24 jam, dipindah ke failed_jobs'; failed++; } else retry++;
+      continue;
+    }
+    log.status = 'sent'; log.error = ''; log.sent_at = S.today + ' ' + S.settings.check_time; sent++;
+    S.chat.push({ log_id: log.id, at: log.sent_at, text: log.message });
+  }
+  return { sent, retry, failed, cancelled, paused };
+}
+
+function summary(c, w) {
+  const parts = [];
+  if (c) parts.push(c.created ? `${c.created} reminder masuk antrean` : 'Tidak ada reminder baru');
+  if (c && c.skipped) parts.push(`${c.skipped} dilewati (catch-up)`);
+  if (w.sent) parts.push(`${w.sent} terkirim ke grup`);
+  if (w.retry) parts.push(`${w.retry} gagal, tetap di antrean`);
+  if (w.failed) parts.push(`${w.failed} failed`);
+  if (w.cancelled) parts.push(`${w.cancelled} dibatalkan`);
+  if (w.paused) parts.push(`${w.paused} tertahan (dijeda)`);
+  return parts.join(' · ');
+}
+
+function doCheck() {
+  const again = S.lastCheck === S.today;
+  const c = runCheck(), w = runWorker(); save(); render();
+  toast((again && !c.created ? 'Pengecekan dijalankan lagi — reminder yang sudah dibuat tidak dibuat ulang. ' : '') + summary(c, w), w.retry || w.failed ? 'warn' : 'ok');
+}
+function doWorker() { const w = runWorker(); save(); render(); toast(summary(null, w) || 'Antrean kosong', w.retry || w.failed ? 'warn' : 'ok'); }
+function nextDay() { S.today = addDays(S.today, 1); const c = runCheck(), w = runWorker(); save(); render(); toast(`${fmt(S.today)} ${S.settings.check_time} — ` + summary(c, w), w.retry || w.failed ? 'warn' : 'ok'); }
+function setToday(v) { if (!v) return; S.today = v; S.calMonth = v.slice(0, 8) + '01'; save(); render(); toast(`Tanggal diubah ke ${fmt(v)}. Klik "Jalankan pengecekan" untuk memproses jadwal.`); }
+
+/* =========================================================
+   UI helpers
+   ========================================================= */
+function toast(msg, kind = 'ok') {
+  const el = document.createElement('div');
+  el.className = `pointer-events-auto max-w-[90vw] rounded-ctrl px-4 py-2.5 text-[16px] shadow-[0_8px_24px_rgba(0,0,0,.12)] ${kind === 'warn' ? 'bg-warning-bg text-warning-fg' : kind === 'err' ? 'bg-danger-bg text-danger-fg' : 'bg-primary text-primary-fg'}`;
+  el.textContent = msg; $('toast').appendChild(el);
+  setTimeout(() => el.remove(), 4500);
+}
+function icons() { lucide.createIcons(); }
+function head(title, sub, right = '') {
+  return `<header class="flex flex-wrap items-start justify-between gap-3 mb-3 px-1">
+    <div><h2 class="text-lg font-medium text-ink">${title}</h2><p class="text-xs text-muted">${sub}</p></div><div class="flex gap-2">${right}</div></header>`;
+}
+const catBadge = c => `<span class="badge b-${c.color}"><i data-lucide="${c.icon}" class="size-3.5"></i>${esc(c.name)}</span>`;
+function daysLeftText(it) {
+  const d = diffDays(it.expiry_date, S.today);
+  if (it.stopped) return '<span class="text-muted">—</span>';
+  const cls = d < 0 ? 'text-danger-fg' : d <= 7 ? 'text-warning-fg' : 'text-ink-2';
+  return `<span class="${cls}">${d > 0 ? d + ' hari lagi' : d === 0 ? 'Hari ini' : 'lewat ' + (-d) + ' hari'}</span>`;
+}
+function scheduleState(it, d) {
+  const send = addDays(it.expiry_date, -d);
+  const log = S.logs.find(l => l.item_id === it.id && l.type === 'scheduled' && l.cycle_expiry_date === it.expiry_date && l.scheduled_for === send);
+  if (log) return log.status;
+  return send < S.today ? 'missed' : send === S.today ? 'today' : 'pending';
+}
+const CHIP = {
+  sent: 'bg-success-bg text-success-fg border-transparent', queued: 'bg-info-bg text-info-fg border-transparent',
+  failed: 'bg-danger-bg text-danger-fg border-transparent', cancelled: 'bg-neutral-bg text-neutral-fg border-transparent line-through',
+  pending: 'bg-surface-2 text-ink-2 border-line', today: 'bg-warning-bg text-warning-fg border-transparent', missed: 'bg-surface-2 text-muted border-dashed border-line',
+};
+const CHIP_LABEL = { sent: 'terkirim', queued: 'di antrean', failed: 'gagal', cancelled: 'dilewati', pending: 'menunggu', today: 'hari ini — belum dicek', missed: 'belum dicek' };
+function chips(it) {
+  return [...it.schedules].sort((a, b) => b - a).map(d => {
+    const st = it.stopped ? 'cancelled' : scheduleState(it, d);
+    return `<span class="chip ${CHIP[st]}" title="H-${d} · ${fmt(addDays(it.expiry_date, -d))} · ${CHIP_LABEL[st]}">H-${d}</span>`;
+  }).join(' ');
+}
+function filteredItems() {
+  const q = S.q.toLowerCase();
+  return S.items.filter(it => !q || [it.name, it.vendor, it.pic, it.reference_no, cat(it.category_id).name].join(' ').toLowerCase().includes(q));
+}
+function onSearch(v) { S.q = v; if (S.view !== 'items' && S.view !== 'payments') S.view = 'items'; render(); $('search').focus(); }
+
+/* =========================================================
+   Navigation + render
+   ========================================================= */
+const NAV = [
+  ['dashboard', 'layout-dashboard', 'Dashboard'], ['items', 'folder', 'Items'], ['payments', 'receipt', 'Pembayaran'],
+  ['categories', 'tags', 'Kategori'], ['whatsapp', 'message-circle', 'WhatsApp & Antrean'], ['settings', 'settings', 'Pengaturan'],
+];
+function go(v) { S.view = v; save(); render(); window.scrollTo(0, 0); }
+function toggleNav() { S.navOpen = !S.navOpen; save(); render(); }
+
+function render() {
+  // sidebar: terbuka = ikon + label (240px), tertutup = rail ikon saja; status disimpan di localStorage
+  const open = !!S.navOpen;
+  $('nav').classList.toggle('md:w-[240px]', open); $('nav').classList.toggle('md:w-12', !open);
+  const navBtn = (k, ic, label, act) => `<button class="nav-item ${S.view === k ? 'active' : ''}" onclick="${act}" ${open ? '' : `title="${label}"`} aria-label="${label}"><i data-lucide="${ic}" class="size-6 shrink-0"></i><span class="${open ? 'hidden md:inline' : 'hidden'} text-sm">${label}</span></button>`;
+  $('nav').innerHTML = NAV.map(([k, ic, label]) => navBtn(k, ic, label, `go('${k}')`)).join('')
+    + `<div class="md:mt-auto md:pt-10 flex md:flex-col gap-2.5">${navBtn('', 'rotate-ccw', 'Reset data contoh', 'resetDemo()')}</div>`;
+  $('nav-toggle').innerHTML = `<i data-lucide="${open ? 'panel-left-close' : 'panel-left-open'}" class="size-[22px]"></i>`;
+  $('nav-toggle').setAttribute('aria-label', open ? 'Tutup sidebar' : 'Buka sidebar');
+  $('nav-toggle').setAttribute('aria-expanded', open);
+  $('today-input').value = S.today;
+  if ($('search').value !== S.q) $('search').value = S.q;
+  const pending = S.logs.filter(l => l.status === 'queued' || l.status === 'failed').length;
+  $('bell-dot').classList.toggle('hidden', !pending); $('bell-dot').classList.toggle('grid', !!pending); $('bell-dot').textContent = pending;
+  $('view').innerHTML = ({ dashboard: viewDashboard, items: viewItems, payments: viewPayments, categories: viewCategories, whatsapp: viewWhatsApp, settings: viewSettings }[S.view])();
+  if (S.openItem) renderDrawer();
+  icons();
+}
+
+/* ---------- Dashboard ---------- */
+function viewDashboard() {
+  const live = S.items.filter(i => !i.stopped);
+  const due30 = live.filter(i => { const d = diffDays(i.expiry_date, S.today); return d >= 0 && d <= 30; });
+  const overdue = live.filter(i => statusOf(i) === 'overdue');
+  const thisMonth = S.payments.filter(p => p.period_year === +S.today.slice(0, 4) && p.period_month === +S.today.slice(5, 7));
+  const upcoming = [...live].sort((a, b) => a.expiry_date.localeCompare(b.expiry_date)).slice(0, 6);
+  const queued = S.logs.filter(l => l.status === 'queued').length, failed = S.logs.filter(l => l.status === 'failed').length;
+  const checkedToday = S.lastCheck === S.today;
+
+  return `
+  <section class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="text-[34px] leading-[43px] text-ink">Welcome back, Bariq 👋</h1>
+      <p class="text-xs text-muted mt-1">Ringkasan kewajiban IT — ${fmtLong(S.today)}</p>
+    </div>
+    <button class="btn-primary h-12 px-5" onclick="openItemForm()"><i data-lucide="plus" class="size-5"></i>Add Item</button>
+  </section>
+
+  <div class="mt-6 grid grid-cols-1 xl:grid-cols-12 gap-6">
+    <div class="xl:col-span-8 flex flex-col gap-6 min-w-0">
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-6 px-1">
+        ${kpi('layers', live.length, 'Item aktif')}
+        ${kpi('clock', due30.length, 'Jatuh tempo ≤ 30 hari')}
+        ${kpi('alert-circle', overdue.length, 'Overdue', overdue.length ? 'text-danger-fg' : '')}
+        ${kpi('wallet', rp(thisMonth.reduce((a, p) => a + p.amount, 0)), `Dibayar ${MON[+S.today.slice(5, 7) - 1]} ${S.today.slice(0, 4)}`)}
+      </section>
+
+      <section class="card">
+        ${head('Upcoming', 'Item terdekat jatuh tempo. Klik baris untuk detail.', `<button class="btn-secondary" onclick="go('items')">Semua item <i data-lucide="arrow-right" class="size-5"></i></button>`)}
+        <div class="overflow-x-auto -mx-2">
+          <table class="w-full min-w-[860px]">
+            <thead><tr><th class="th">Item</th><th class="th">Status</th><th class="th">Jadwal reminder</th><th class="th">Expired</th><th class="th">Sisa</th><th class="th"></th></tr></thead>
+            <tbody class="divide-y divide-line">${upcoming.map(it => `
+              <tr class="cursor-pointer transition hover:bg-surface-2/70" onclick="openDrawer(${it.id})">
+                <td class="td"><p class="text-sm font-medium text-ink">${esc(it.name)}</p><p class="text-[13px] text-muted">${esc(cat(it.category_id).name)} · ${esc(it.vendor)}</p></td>
+                <td class="td">${badge(statusOf(it))}</td>
+                <td class="td"><div class="flex flex-wrap gap-1">${chips(it)}</div></td>
+                <td class="td text-xs whitespace-nowrap">${fmt(it.expiry_date)}</td>
+                <td class="td text-xs whitespace-nowrap">${daysLeftText(it)}</td>
+                <td class="td text-right"><i data-lucide="chevron-right" class="size-5 text-muted"></i></td>
+              </tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div class="flex flex-wrap gap-3 mt-3 text-[13px] text-muted">
+          ${['sent', 'queued', 'today', 'pending', 'failed', 'cancelled'].map(k => `<span class="inline-flex items-center gap-1.5"><span class="chip ${CHIP[k]} h-5 px-1.5 text-[11px]">H-n</span>${CHIP_LABEL[k]}</span>`).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        ${head('Kalender jatuh tempo', 'Titik = tanggal expired · cincin = jadwal kirim reminder', `
+          <button class="btn-icon size-11" onclick="calMove(-1)" aria-label="Bulan sebelumnya"><i data-lucide="chevron-left" class="size-5"></i></button>
+          <button class="btn-icon size-11" onclick="calMove(1)" aria-label="Bulan berikutnya"><i data-lucide="chevron-right" class="size-5"></i></button>`)}
+        ${calendar()}
+      </section>
+    </div>
+
+    <aside class="xl:col-span-4 flex flex-col gap-6 min-w-0">
+      <section class="card">
+        ${head('Simulasi sistem', 'Coba alur scheduler & queue di sini')}
+        <dl class="grid grid-cols-2 gap-y-2.5 text-xs">
+          <dt class="text-muted">Hari ini</dt><dd class="text-ink text-right">${fmt(S.today)}</dd>
+          <dt class="text-muted">Jam pengecekan</dt><dd class="text-ink text-right">Setiap hari ${S.settings.check_time}</dd>
+          <dt class="text-muted">Pengecekan terakhir</dt><dd class="text-right ${checkedToday ? 'text-success-fg' : 'text-warning-fg'}">${fmt(S.lastCheck)}${checkedToday ? ' ✓' : ' (hari ini belum)'}</dd>
+          <dt class="text-muted">API WhatsApp</dt><dd class="text-right ${S.settings.api_up ? 'text-success-fg' : 'text-danger-fg'}">${S.settings.api_up ? 'Online' : 'Down (simulasi)'}</dd>
+          <dt class="text-muted">Antrean (jobs)</dt><dd class="text-right text-ink">${queued} menunggu · <span class="${failed ? 'text-danger-fg' : ''}">${failed} gagal</span></dd>
+        </dl>
+        <div class="grid gap-2 mt-4">
+          <button class="btn-primary" onclick="doCheck()"><i data-lucide="play" class="size-5"></i>Jalankan pengecekan ${S.settings.check_time}</button>
+          <div class="grid grid-cols-2 gap-2">
+            <button class="btn-secondary" onclick="nextDay()"><i data-lucide="fast-forward" class="size-5"></i>+1 hari</button>
+            <button class="btn-secondary" onclick="doWorker()"><i data-lucide="refresh-cw" class="size-5"></i>Proses antrean</button>
+          </div>
+          <button class="btn-secondary" onclick="toggleApi()"><i data-lucide="${S.settings.api_up ? 'wifi-off' : 'wifi'}" class="size-5"></i>${S.settings.api_up ? 'Simulasikan API WhatsApp down' : 'Pulihkan API WhatsApp'}</button>
+        </div>
+        <p class="text-[13px] text-muted mt-3 leading-relaxed">Pengecekan hanya membuat job. Worker yang mengirim. Jalankan pengecekan dua kali di hari yang sama → tidak ada pesan ganda. Saat API down, job tetap di antrean dan dicoba lagi; lewat 24 jam → failed.</p>
+      </section>
+
+      <section class="card p-0 overflow-hidden">
+        <div class="p-5 pb-3">${head('Grup WhatsApp', 'Pesan terakhir yang terkirim', `<button class="btn-secondary h-10 px-3 text-xs" onclick="go('whatsapp')">Buka</button>`).replace('mb-3 px-1', 'px-0')}</div>
+        <div class="bg-wa-bg px-3 py-3 max-h-[420px] overflow-y-auto flex flex-col gap-2">${S.chat.slice(-3).map(chatBubble).join('') || '<p class="text-xs text-muted text-center py-6">Belum ada pesan</p>'}</div>
+      </section>
+    </aside>
+  </div>`;
+}
+const kpi = (ic, val, label, cls = '') => `<div><div class="flex items-center gap-2"><i data-lucide="${ic}" class="size-4 text-muted"></i><span class="text-[29px] leading-[38px] text-ink ${cls}">${val}</span></div><p class="text-xs text-muted mt-0.5">${label}</p></div>`;
+function toggleApi() { S.settings.api_up = !S.settings.api_up; save(); render(); toast(S.settings.api_up ? 'API WhatsApp online. Klik "Proses antrean" untuk mengirim job yang tertahan.' : 'API WhatsApp disimulasikan down.', S.settings.api_up ? 'ok' : 'warn'); }
+
+function calMove(n) { S.calMonth = addMonths(S.calMonth, n); save(); render(); }
+function calendar() {
+  const first = D(S.calMonth), y = first.getUTCFullYear(), m = first.getUTCMonth();
+  const startDow = first.getUTCDay(), total = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const ev = {};
+  for (const it of S.items.filter(i => !i.stopped)) {
+    (ev[it.expiry_date] ||= { exp: [], send: [] }).exp.push(it);
+    it.schedules.forEach(d => { const s = addDays(it.expiry_date, -d); (ev[s] ||= { exp: [], send: [] }).send.push({ it, d }); });
+  }
+  const dot = { overdue: 'bg-danger-fg', due_soon: 'bg-warning-fg', in_progress: 'bg-info-fg', active: 'bg-success-fg' };
+  let html = `<p class="text-[18px] font-medium text-ink mb-3">${MONTHS[m]} ${y}</p><div class="grid grid-cols-7 gap-1.5 text-center text-[13px] text-muted mb-1.5">${['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map(d => `<span>${d}</span>`).join('')}</div><div class="grid grid-cols-7 gap-1.5">`;
+  for (let i = 0; i < startDow; i++) html += '<span></span>';
+  for (let d = 1; d <= total; d++) {
+    const key = `${y}-${pad(m + 1)}-${pad(d)}`, e = ev[key], isToday = key === S.today;
+    const title = e ? [...e.exp.map(i => `Expired: ${i.name}`), ...e.send.map(x => `Reminder H-${x.d}: ${x.it.name}`)].join('\n') : '';
+    html += `<div class="relative h-16 rounded-lg p-1.5 text-[13px] ${isToday ? 'bg-surface-2 border border-ink/20 text-ink font-medium' : 'bg-shell text-muted'}" title="${esc(title)}">
+      ${pad(d)}
+      ${e ? `<div class="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
+        ${e.exp.map(i => `<span class="size-2.5 rounded-full ${dot[statusOf(i)]}"></span>`).join('')}
+        ${e.send.map(() => `<span class="size-2.5 rounded-full border border-info-fg"></span>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  return html + `</div>
+    <div class="flex flex-wrap items-center gap-4 mt-3 text-[13px] text-muted">
+      <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-danger-fg"></span>Overdue</span>
+      <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-warning-fg"></span>Due soon</span>
+      <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-info-fg"></span>In progress</span>
+      <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full bg-success-fg"></span>Active</span>
+      <span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-full border border-info-fg"></span>Jadwal kirim</span>
+    </div>`;
+}
+
+/* ---------- Items ---------- */
+function viewItems() {
+  const f = S.itemFilter || (S.itemFilter = { cat: '', status: '' });
+  const rows = filteredItems().filter(it => (!f.cat || it.category_id === +f.cat) && (!f.status || statusOf(it) === f.status))
+    .sort((a, b) => (a.stopped ? 1 : 0) - (b.stopped ? 1 : 0) || a.expiry_date.localeCompare(b.expiry_date));
+  return `
+  ${head('Items', 'Semua kewajiban IT yang dipantau', `<button class="btn-primary" onclick="openItemForm()"><i data-lucide="plus" class="size-5"></i>Add Item</button>`)}
+  <div class="card">
+    <div class="flex flex-wrap gap-2 mb-3">
+      <select class="input w-auto" onchange="S.itemFilter.cat=this.value;render()"><option value="">Semua kategori</option>${S.categories.map(c => `<option value="${c.id}" ${+f.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <select class="input w-auto" onchange="S.itemFilter.status=this.value;render()"><option value="">Semua status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+      ${S.q ? `<button class="btn-secondary" onclick="onSearch('')"><i data-lucide="x" class="size-5"></i>Hapus pencarian "${esc(S.q)}"</button>` : ''}
+    </div>
+    <div class="overflow-x-auto -mx-2">
+      <table class="w-full min-w-[1150px]">
+        <thead><tr><th class="th">Item</th><th class="th">Kategori</th><th class="th">Status</th><th class="th">Jadwal reminder</th><th class="th">Expired</th><th class="th">Sisa</th><th class="th">Biaya</th><th class="th">Bayar terakhir</th><th class="th"></th></tr></thead>
+        <tbody class="divide-y divide-line">${rows.map(it => { const lp = lastPayment(it.id); return `
+          <tr class="cursor-pointer transition hover:bg-surface-2/70 ${it.stopped ? 'opacity-60' : ''}" onclick="openDrawer(${it.id})">
+            <td class="td"><p class="text-sm font-medium text-ink">${esc(it.name)}</p><p class="text-[13px] text-muted">${esc(it.vendor)} · PIC ${esc(it.pic)}</p></td>
+            <td class="td">${catBadge(cat(it.category_id))}</td>
+            <td class="td">${badge(statusOf(it))}</td>
+            <td class="td"><div class="flex flex-wrap gap-1">${chips(it)}</div></td>
+            <td class="td text-xs whitespace-nowrap">${fmt(it.expiry_date)}</td>
+            <td class="td text-xs whitespace-nowrap">${daysLeftText(it)}</td>
+            <td class="td text-xs whitespace-nowrap">${rp(it.cost)}</td>
+            <td class="td text-xs whitespace-nowrap">${lp ? `${MON[lp.period_month - 1]} ${lp.period_year}<br><span class="text-[13px] text-muted">${esc(lp.invoice_no)}</span>` : '<span class="text-muted">—</span>'}</td>
+            <td class="td text-right"><i data-lucide="chevron-right" class="size-5 text-muted"></i></td>
+          </tr>`; }).join('') || `<tr><td colspan="9" class="td text-center text-muted py-10">Tidak ada item</td></tr>`}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+/* ---------- Drawer detail item ---------- */
+function openDrawer(id) { S.openItem = id; renderDrawer(); icons(); }
+function closeDrawer() { S.openItem = null; $('drawer').innerHTML = ''; }
+function renderDrawer() {
+  const it = item(S.openItem); if (!it) return closeDrawer();
+  const st = statusOf(it), c = cat(it.category_id);
+  const pays = S.payments.filter(p => p.item_id === it.id).sort((a, b) => (b.period_year - a.period_year) || (b.period_month - a.period_month));
+  const logs = S.logs.filter(l => l.item_id === it.id).sort((a, b) => b.id - a.id).slice(0, 12);
+  $('drawer').innerHTML = `
+  <div class="fixed inset-0 z-40 bg-black/20 backdrop-blur-[2px]" onclick="closeDrawer()"></div>
+  <aside class="fixed right-0 top-0 bottom-0 z-50 w-full max-w-[670px] bg-shell border-l border-line overflow-y-auto">
+    <div class="sticky top-0 bg-shell/95 backdrop-blur px-6 py-4 border-b border-line flex items-start justify-between gap-3">
+      <div><div class="flex flex-wrap gap-1.5 mb-1.5">${catBadge(c)} ${badge(st)}</div><h3 class="text-lg font-medium text-ink">${esc(it.name)}</h3></div>
+      <button class="btn-icon size-11 shrink-0" onclick="closeDrawer()" aria-label="Tutup"><i data-lucide="x" class="size-5"></i></button>
+    </div>
+    <div class="p-6 flex flex-col gap-5">
+      ${it.stopped ? `<div class="rounded-ctrl bg-neutral-bg text-neutral-fg p-3 text-xs"><b>Reminder di-stop</b> sejak ${fmt(it.stopped.at)} — ${esc(it.stopped.reason)}</div>` : ''}
+      <div class="flex flex-wrap gap-2">
+        ${it.stopped
+          ? `<button class="btn-primary" onclick="reactivate(${it.id})"><i data-lucide="play" class="size-5"></i>Aktifkan kembali</button>`
+          : `<button class="btn-primary" onclick="openPayForm(${it.id})"><i data-lucide="credit-card" class="size-5"></i>Bayar & Perpanjang</button>
+             <button class="btn-secondary" onclick="toggleProgress(${it.id})"><i data-lucide="loader" class="size-5"></i>${it.in_progress ? 'Batalkan In Progress' : 'Tandai In Progress'}</button>
+             <button class="btn-danger" onclick="openStopForm(${it.id})"><i data-lucide="octagon-x" class="size-5"></i>Stop reminder</button>`}
+        <button class="btn-secondary" onclick="openItemForm(${it.id})"><i data-lucide="pencil" class="size-5"></i>Edit</button>
+      </div>
+
+      <div class="card grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
+        ${[['Vendor', it.vendor], ['PIC', it.pic], ['No. referensi', it.reference_no || '—'], ['Biaya', rp(it.cost)], ['Expired', fmt(it.expiry_date)], ['Sisa', null]]
+          .map(([k, v]) => `<div><p class="text-muted">${k}</p><p class="text-ink mt-0.5">${v === null ? daysLeftText(it) : esc(v)}</p></div>`).join('')}
+        ${it.notes ? `<div class="col-span-2"><p class="text-muted">Catatan</p><p class="text-ink mt-0.5">${esc(it.notes)}</p></div>` : ''}
+      </div>
+
+      <div>
+        <h4 class="text-sm font-medium text-ink mb-2">Jadwal reminder <span class="text-muted font-normal">(periode expired ${fmt(it.expiry_date)})</span></h4>
+        <div class="card p-0 divide-y divide-line">
+          ${[...it.schedules].sort((a, b) => b - a).map(d => { const s = it.stopped ? 'cancelled' : scheduleState(it, d); return `
+            <div class="flex items-center justify-between px-4 py-2.5 text-xs"><span class="text-ink font-medium w-16">H-${d}</span><span class="flex-1">${fmtLong(addDays(it.expiry_date, -d))} · ${S.settings.check_time}</span><span class="chip ${CHIP[s]}">${CHIP_LABEL[s]}</span></div>`; }).join('')}
+          <div class="flex items-center justify-between px-4 py-2.5 text-xs text-muted"><span class="w-16">Overdue</span><span class="flex-1">Mulai ${fmt(it.expiry_date)}, setiap ${S.settings.overdue_interval_days} hari sampai dibayar / di-stop</span></div>
+        </div>
+      </div>
+
+      <div>
+        <h4 class="text-sm font-medium text-ink mb-2">Riwayat pembayaran <span class="text-muted font-normal">(${pays.length})</span></h4>
+        <div class="card p-0 overflow-x-auto">
+          <table class="w-full min-w-[550px]"><thead><tr><th class="th pl-4">Periode</th><th class="th">No. invoice</th><th class="th">Tgl bayar</th><th class="th">Jumlah</th><th class="th">Expired baru</th></tr></thead>
+          <tbody class="divide-y divide-line text-xs">${pays.map(p => `<tr><td class="td pl-4 text-ink">${MON[p.period_month - 1]} ${p.period_year}</td><td class="td font-mono text-[13px]">${esc(p.invoice_no)}</td><td class="td">${fmt(p.paid_at)}</td><td class="td">${rp(p.amount)}</td><td class="td">${fmt(p.new_expiry_date)}</td></tr>`).join('') || '<tr><td colspan="5" class="td text-center text-muted">Belum ada pembayaran</td></tr>'}</tbody></table>
+        </div>
+      </div>
+
+      <div>
+        <h4 class="text-sm font-medium text-ink mb-2">Log WhatsApp</h4>
+        <div class="card p-0 divide-y divide-line">${logs.map(logRow).join('') || '<p class="p-4 text-xs text-muted text-center">Belum ada</p>'}</div>
+      </div>
+    </div>
+  </aside>`;
+}
+const LOGST = { queued: 'b-info', sent: 'b-success', failed: 'b-danger', cancelled: 'b-neutral' };
+function logRow(l) {
+  const it = l.item_id ? item(l.item_id) : null;
+  const what = l.type === 'scheduled' ? `H-${l.days_before}` : l.type === 'overdue' ? 'Overdue' : 'Uji';
+  return `<div class="px-4 py-2.5 text-xs flex items-start gap-3">
+    <span class="badge ${LOGST[l.status]} mt-0.5 w-20 justify-center">${l.status}</span>
+    <div class="flex-1 min-w-0"><p class="text-ink">${what} · ${it ? esc(it.name) : 'Pesan uji'}</p>
+      <p class="text-[13px] text-muted">Jadwal ${fmt(l.scheduled_for)}${l.sent_at ? ' · terkirim ' + esc(l.sent_at) : ''} · percobaan ${l.attempts}</p>
+      ${l.error ? `<p class="text-[13px] ${l.status === 'cancelled' ? 'text-muted' : 'text-danger-fg'}">${esc(l.error)}</p>` : ''}</div>
+    ${l.status === 'failed' ? `<button class="btn-secondary h-9 px-2.5 text-[13px]" onclick="retryLog(${l.id})">Kirim ulang</button>` : ''}
+  </div>`;
+}
+function retryLog(id) { const l = S.logs.find(x => x.id === id); l.status = 'queued'; l.error = ''; const w = runWorker(); save(); render(); toast(summary(null, w), w.retry || w.failed ? 'warn' : 'ok'); }
+function toggleProgress(id) { const it = item(id); it.in_progress = !it.in_progress; save(); render(); toast(it.in_progress ? 'Ditandai In Progress — reminder tetap dikirim sampai dibayar' : 'Status In Progress dibatalkan'); }
+function reactivate(id) { const it = item(id); it.stopped = null; save(); render(); toast('Reminder diaktifkan kembali'); }
+
+/* ---------- Modal ---------- */
+function modal(title, body, footer, wide = false) {
+  $('modal').innerHTML = `
+  <div class="fixed inset-0 z-[55] bg-black/25 backdrop-blur-sm grid place-items-center p-4 overflow-y-auto" onmousedown="if(event.target===this)closeModal()">
+    <div class="w-full ${wide ? 'max-w-3xl' : 'max-w-xl'} bg-surface rounded-[22px] border border-line shadow-[0_24px_60px_rgba(0,0,0,.15)] my-8">
+      <div class="flex items-center justify-between px-6 pt-5"><h3 class="text-lg font-medium text-ink">${title}</h3><button class="btn-icon size-11" onclick="closeModal()" aria-label="Tutup"><i data-lucide="x" class="size-5"></i></button></div>
+      <div class="px-6 py-5">${body}</div>
+      <div class="px-6 pb-5 flex justify-end gap-2">${footer}</div>
+    </div>
+  </div>`;
+  icons();
+}
+function closeModal() { $('modal').innerHTML = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('modal').innerHTML) closeModal(); else closeDrawer(); } });
+
+/* Schedule editor (dipakai di form item & form bayar) */
+let draft = [];
+function schedEditor(expiryInputId) {
+  return `<div>
+    <label class="label">Jadwal reminder (hari sebelum expired) <span class="text-danger-fg">*</span></label>
+    <div id="sched-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
+    <div class="flex flex-wrap gap-2">
+      <input id="sched-input" type="number" min="0" max="365" placeholder="mis. 14" class="input w-32" onkeydown="if(event.key==='Enter'){event.preventDefault();schedAdd()}" />
+      <button type="button" class="btn-secondary" onclick="schedAdd()"><i data-lucide="plus" class="size-5"></i>Tambah</button>
+      <span class="text-[13px] text-muted self-center">Cepat:</span>
+      ${[60, 30, 14, 7, 3, 1].map(d => `<button type="button" class="chip bg-surface-2 border-line text-ink-2 hover:border-ink/30 cursor-pointer" onclick="schedAdd(${d})">H-${d}</button>`).join('')}
+    </div>
+    <div id="sched-preview" data-exp="${expiryInputId}" class="mt-3 rounded-ctrl bg-shell p-3 text-[13px] text-ink-2"></div>
+  </div>`;
+}
+function schedRender() {
+  draft.sort((a, b) => b - a);
+  $('sched-chips').innerHTML = draft.map(d => `<span class="chip bg-ink text-white border-transparent">H-${d}<button type="button" onclick="schedRemove(${d})" aria-label="Hapus H-${d}" class="opacity-70 hover:opacity-100">✕</button></span>`).join('') || '<span class="text-[13px] text-danger-fg">Belum ada jadwal</span>';
+  const exp = $($('sched-preview').dataset.exp).value;
+  $('sched-preview').innerHTML = exp && draft.length
+    ? `<p class="text-muted mb-1.5">Preview tanggal kirim (jam ${S.settings.check_time}):</p>` + draft.map(d => { const s = addDays(exp, -d); return `<div class="flex justify-between py-0.5"><span>H-${d}</span><span class="${s < S.today ? 'text-muted line-through' : 'text-ink'}">${fmtLong(s)}${s < S.today ? ' (sudah lewat)' : ''}</span></div>`; }).join('')
+      + `<div class="flex justify-between py-0.5 text-danger-fg"><span>Overdue</span><span>mulai ${fmt(exp)}, tiap ${S.settings.overdue_interval_days} hari</span></div>`
+    : '<span class="text-muted">Isi tanggal expired dan jadwal untuk melihat preview.</span>';
+}
+function schedAdd(v) {
+  const n = v ?? parseInt($('sched-input').value, 10);
+  if (isNaN(n) || n < 0 || n > 365) return toast('Isi angka 0–365', 'err');
+  if (draft.includes(n)) return toast(`H-${n} sudah ada`, 'warn');
+  draft.push(n); if (v === undefined) $('sched-input').value = ''; schedRender();
+}
+function schedRemove(d) { draft = draft.filter(x => x !== d); schedRender(); }
+
+/* Item form */
+function openItemForm(id) {
+  const it = id ? item(id) : { name: '', category_id: S.categories.find(c => !c.deleted)?.id, vendor: '', pic: S.pics[0], reference_no: '', expiry_date: addMonths(S.today, 1), cost: '', notes: '', schedules: [30, 7, 1] };
+  draft = [...it.schedules];
+  modal(id ? 'Edit item' : 'Tambah item', `
+    <form id="item-form" class="grid grid-cols-2 gap-4" onsubmit="event.preventDefault();saveItem(${id || 0})">
+      <div class="col-span-2"><label class="label">Nama item *</label><input id="f-name" class="input" value="${esc(it.name)}" required placeholder="mis. SSL Wildcard *.company.co.id" /></div>
+      <div><label class="label">Kategori *</label><select id="f-cat" class="input">${S.categories.filter(c => !c.deleted || c.id === it.category_id).map(c => `<option value="${c.id}" ${c.id === it.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div><label class="label">PIC *</label><select id="f-pic" class="input">${S.pics.map(p => `<option ${p === it.pic ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
+      <div><label class="label">Vendor</label><input id="f-vendor" class="input" value="${esc(it.vendor)}" /></div>
+      <div><label class="label">No. referensi</label><input id="f-ref" class="input" value="${esc(it.reference_no)}" /></div>
+      <div><label class="label">Tanggal expired *</label><input id="f-exp" type="date" class="input" value="${it.expiry_date}" required oninput="schedRender()" /></div>
+      <div><label class="label">Biaya (IDR)</label><input id="f-cost" type="number" min="0" step="1" class="input" value="${it.cost}" placeholder="4500000" /></div>
+      <div class="col-span-2">${schedEditor('f-exp')}</div>
+      <div class="col-span-2"><label class="label">Catatan</label><input id="f-notes" class="input" value="${esc(it.notes)}" /></div>
+    </form>`,
+    `<button class="btn-secondary" onclick="closeModal()">Batal</button><button class="btn-primary" onclick="$('item-form').requestSubmit()">Simpan</button>`, true);
+  schedRender();
+}
+function saveItem(id) {
+  if (!draft.length) return toast('Minimal 1 jadwal reminder', 'err');
+  const data = { name: $('f-name').value.trim(), category_id: +$('f-cat').value, pic: $('f-pic').value, vendor: $('f-vendor').value.trim(), reference_no: $('f-ref').value.trim(),
+    expiry_date: $('f-exp').value, cost: Math.round(+$('f-cost').value || 0), notes: $('f-notes').value.trim(), schedules: [...draft] };
+  if (!data.name || !data.expiry_date) return toast('Nama dan tanggal expired wajib diisi', 'err');
+  if (id) Object.assign(item(id), data); else { const n = { id: ++S.seq, in_progress: false, stopped: null, ...data }; S.items.push(n); id = n.id; }
+  save(); closeModal(); S.openItem = id; render(); toast('Item disimpan');
+}
+
+/* Bayar & Perpanjang */
+function openPayForm(id) {
+  const it = item(id), lp = lastPayment(id);
+  const gap = lp ? Math.max(1, Math.round(diffDays(lp.new_expiry_date, lp.previous_expiry_date) / 30.4)) : 12;
+  const e = D(it.expiry_date);
+  draft = [...it.schedules];
+  modal('Bayar & Perpanjang', `
+    <form id="pay-form" class="grid grid-cols-2 gap-4" onsubmit="event.preventDefault();savePayment(${id})">
+      <div class="col-span-2 rounded-ctrl bg-shell p-3 text-xs"><p class="text-ink font-medium">${esc(it.name)}</p><p class="text-muted mt-0.5">Expired saat ini: ${fmtLong(it.expiry_date)}${lp ? ` · bayar terakhir ${MON[lp.period_month - 1]} ${lp.period_year} (${esc(lp.invoice_no)})` : ''}</p></div>
+      <div><label class="label">Periode bulan *</label><select id="p-month" class="input">${MONTHS.map((n, i) => `<option value="${i + 1}" ${i === e.getUTCMonth() ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label class="label">Periode tahun *</label><input id="p-year" type="number" min="2000" max="2100" class="input" value="${e.getUTCFullYear()}" required /></div>
+      <div><label class="label">Nomor invoice *</label><input id="p-number" class="input font-mono" required placeholder="INV-${e.getUTCFullYear()}-${pad(e.getUTCMonth() + 1)}-0001" /></div>
+      <div><label class="label">Tanggal bayar *</label><input id="p-paid" type="date" class="input" value="${S.today}" required /></div>
+      <div><label class="label">Jumlah (IDR) *</label><input id="p-amount" type="number" min="0" step="1" class="input" value="${it.cost}" required /></div>
+      <div><label class="label">Tanggal expired baru *</label><input id="p-exp" type="date" class="input" value="${addMonths(it.expiry_date, gap)}" required oninput="schedRender()" /></div>
+      <div class="col-span-2"><label class="label">Catatan</label><input id="p-notes" class="input" placeholder="mis. No. PO, keterangan lain" /></div>
+      <div class="col-span-2 border-t border-line pt-4">${schedEditor('p-exp')}<p class="text-[13px] text-muted mt-2">Jadwal boleh diubah untuk periode baru.</p></div>
+    </form>`,
+    `<button class="btn-secondary" onclick="closeModal()">Batal</button><button class="btn-primary" onclick="$('pay-form').requestSubmit()"><i data-lucide="check" class="size-5"></i>Simpan pembayaran</button>`, true);
+  schedRender();
+}
+function savePayment(id) {
+  const it = item(id);
+  const p = { period_month: +$('p-month').value, period_year: +$('p-year').value, invoice_no: $('p-number').value.trim(), paid_at: $('p-paid').value,
+    amount: Math.round(+$('p-amount').value || 0), new_expiry_date: $('p-exp').value, notes: $('p-notes').value.trim() };
+  if (!p.invoice_no) return toast('Nomor invoice wajib diisi', 'err');
+  const dup = S.payments.find(x => x.item_id === id && x.period_month === p.period_month && x.period_year === p.period_year);
+  if (dup) return toast(`Periode ${MONTHS[p.period_month - 1]} ${p.period_year} sudah dibayar (${dup.invoice_no})`, 'err');
+  if (!p.new_expiry_date || p.new_expiry_date <= it.expiry_date) return toast('Tanggal expired baru harus setelah ' + fmt(it.expiry_date), 'err');
+  if (!draft.length) return toast('Minimal 1 jadwal reminder', 'err');
+  S.payments.push({ id: ++S.seq, item_id: id, ...p, previous_expiry_date: it.expiry_date });
+  it.expiry_date = p.new_expiry_date; it.schedules = [...draft]; it.in_progress = false;
+  save(); closeModal(); render();
+  toast(`Pembayaran ${MON[p.period_month - 1]} ${p.period_year} tersimpan. Expired baru ${fmt(p.new_expiry_date)} — reminder periode lama berhenti.`);
+}
+
+/* Stop */
+function openStopForm(id) {
+  modal('Stop reminder', `
+    <p class="text-xs text-ink-2 mb-4">Reminder untuk <b>${esc(item(id).name)}</b> akan berhenti dikirim ke grup. Job yang masih di antrean akan dibatalkan saat diproses.</p>
+    <label class="label">Alasan *</label><textarea id="stop-reason" class="input h-28 py-2" placeholder="mis. Layanan tidak dipakai lagi"></textarea>`,
+    `<button class="btn-secondary" onclick="closeModal()">Batal</button><button class="btn-danger" onclick="doStop(${id})">Stop reminder</button>`);
+}
+function doStop(id) {
+  const r = $('stop-reason').value.trim(); if (!r) return toast('Alasan wajib diisi', 'err');
+  item(id).stopped = { at: S.today, reason: r }; save(); closeModal(); render(); toast('Reminder di-stop');
+}
+
+/* ---------- Payments ---------- */
+function viewPayments() {
+  const f = S.payFilter || (S.payFilter = { year: S.today.slice(0, 4), month: '', cat: '' });
+  const q = S.q.toLowerCase();
+  const years = [...new Set(S.payments.map(p => p.period_year))].sort((a, b) => b - a);
+  const rows = S.payments.filter(p => {
+    const it = item(p.item_id);
+    return (!f.year || p.period_year === +f.year) && (!f.month || p.period_month === +f.month) && (!f.cat || it.category_id === +f.cat)
+      && (!q || [p.invoice_no, it.name, it.vendor].join(' ').toLowerCase().includes(q));
+  }).sort((a, b) => (b.period_year - a.period_year) || (b.period_month - a.period_month) || b.id - a.id);
+  const total = rows.reduce((a, p) => a + p.amount, 0);
+
+  // rekap per bulan untuk tahun terpilih
+  const yr = +f.year || +S.today.slice(0, 4);
+  const perMonth = MON.map((_, i) => S.payments.filter(p => p.period_year === yr && p.period_month === i + 1).reduce((a, p) => a + p.amount, 0));
+  const max = Math.max(1, ...perMonth);
+
+  return `
+  ${head('Pembayaran', 'Riwayat pembayaran per item, per periode bulan & tahun')}
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+    <div class="xl:col-span-8 card">
+      <div class="flex flex-wrap gap-2 mb-3">
+        <select class="input w-auto" onchange="S.payFilter.year=this.value;render()"><option value="">Semua tahun</option>${years.map(y => `<option ${+f.year === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <select class="input w-auto" onchange="S.payFilter.month=this.value;render()"><option value="">Semua bulan</option>${MONTHS.map((m, i) => `<option value="${i + 1}" ${+f.month === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        <select class="input w-auto" onchange="S.payFilter.cat=this.value;render()"><option value="">Semua kategori</option>${S.categories.map(c => `<option value="${c.id}" ${+f.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${S.q ? `<button class="btn-secondary" onclick="onSearch('')"><i data-lucide="x" class="size-5"></i>"${esc(S.q)}"</button>` : ''}
+      </div>
+      <div class="overflow-x-auto -mx-2">
+        <table class="w-full min-w-[980px]">
+          <thead><tr><th class="th">Periode</th><th class="th">No. invoice</th><th class="th">Item</th><th class="th">Tgl bayar</th><th class="th text-right">Jumlah</th><th class="th">Expired lama → baru</th><th class="th"></th></tr></thead>
+          <tbody class="divide-y divide-line text-xs">${rows.map(p => { const it = item(p.item_id); return `
+            <tr class="hover:bg-surface-2/70">
+              <td class="td text-ink whitespace-nowrap">${MONTHS[p.period_month - 1]} ${p.period_year}</td>
+              <td class="td font-mono text-[13px]">${esc(p.invoice_no)}</td>
+              <td class="td"><button class="text-left hover:underline" onclick="openDrawer(${it.id})"><span class="text-ink">${esc(it.name)}</span><br><span class="text-[13px] text-muted">${esc(cat(it.category_id).name)}</span></button></td>
+              <td class="td whitespace-nowrap">${fmt(p.paid_at)}</td>
+              <td class="td text-right whitespace-nowrap">${rp(p.amount)}</td>
+              <td class="td whitespace-nowrap text-muted">${fmt(p.previous_expiry_date)} → <span class="text-ink">${fmt(p.new_expiry_date)}</span></td>
+              <td class="td text-right"><button class="text-muted hover:text-danger-fg" onclick="deletePayment(${p.id})" title="Hapus (Admin)" aria-label="Hapus pembayaran"><i data-lucide="trash-2" class="size-5"></i></button></td>
+            </tr>`; }).join('') || `<tr><td colspan="7" class="td text-center text-muted py-10">Tidak ada pembayaran</td></tr>`}</tbody>
+          <tfoot><tr class="border-t border-line"><td colspan="4" class="td text-xs text-muted">${rows.length} pembayaran</td><td class="td text-right text-sm font-medium text-ink whitespace-nowrap">${rp(total)}</td><td colspan="2"></td></tr></tfoot>
+        </table>
+      </div>
+    </div>
+    <div class="xl:col-span-4 card">
+      ${head(`Rekap ${yr}`, 'Total dibayar per bulan').replace('px-1', '')}
+      <div class="flex flex-col gap-2">${perMonth.map((v, i) => `
+        <button class="grid grid-cols-[43px_1fr_auto] items-center gap-3 text-xs text-left rounded-lg px-1 py-0.5 hover:bg-surface-2 ${+f.month === i + 1 ? 'bg-surface-2' : ''}" onclick="S.payFilter.year='${yr}';S.payFilter.month='${+f.month === i + 1 ? '' : i + 1}';render()">
+          <span class="text-muted">${MON[i]}</span><div class="progress"><span style="width:${v / max * 100}%"></span></div><span class="text-ink w-32 text-right">${v ? rp(v) : '—'}</span>
+        </button>`).join('')}</div>
+    </div>
+  </div>`;
+}
+function deletePayment(id) {
+  if (!confirm('Hapus pembayaran ini? Tanggal expired item TIDAK dikembalikan otomatis.')) return;
+  S.payments = S.payments.filter(p => p.id !== id); save(); render(); toast('Pembayaran dihapus');
+}
+
+/* ---------- Categories ---------- */
+function viewCategories() {
+  return `
+  ${head('Kategori', 'Jenis reminder — hanya untuk pengelompokan & laporan, tidak memengaruhi jadwal', `<button class="btn-primary" onclick="openCatForm()"><i data-lucide="plus" class="size-5"></i>Tambah kategori</button>`)}
+  <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">${S.categories.filter(c => !c.deleted).map(styled).map(c => { const n = S.items.filter(i => i.category_id === c.id).length; return `
+    <div class="card">
+      <div class="flex items-start justify-between">
+        <span class="grid place-items-center size-12 rounded-ctrl b-${c.color}"><i data-lucide="${c.icon}" class="size-6"></i></span>
+        <button class="btn-icon size-10" onclick="openCatForm(${c.id})" aria-label="Edit ${esc(c.name)}"><i data-lucide="pencil" class="size-4"></i></button>
+      </div>
+      <p class="text-sm font-medium text-ink mt-3">${esc(c.name)}</p>
+      <p class="text-[13px] text-muted">${esc(c.code)} · ${n} item</p>
+    </div>`; }).join('')}</div>`;
+}
+function openCatForm(id) {
+  const c = id ? S.categories.find(x => x.id === id) : { name: '', code: '', description: '', deleted: false };
+  const used = id ? S.items.filter(i => i.category_id === id).length : 0;
+  modal(id ? 'Edit kategori' : 'Tambah kategori', `
+    <form id="cat-form" class="grid grid-cols-2 gap-4" onsubmit="event.preventDefault();saveCat(${id || 0})">
+      <div><label class="label">Nama *</label><input id="c-name" class="input" value="${esc(c.name)}" required /></div>
+      <div><label class="label">Kode *</label><input id="c-code" class="input uppercase" value="${esc(c.code)}" required maxlength="10" /></div>
+      <div class="col-span-2"><label class="label">Deskripsi</label><input id="c-desc" class="input" value="${esc(c.description || '')}" /><p class="text-xs text-muted mt-1">Ikon & warna otomatis dari kode (LIC, DOM, SSL, SUB, SUP, WAR, MNT); kode lain memakai default.</p></div>
+    </form>`,
+    `${id ? `<button class="btn-danger mr-auto" onclick="deleteCat(${id}, ${used})">Hapus</button>` : ''}
+     <button class="btn-secondary" onclick="closeModal()">Batal</button><button class="btn-primary" onclick="$('cat-form').requestSubmit()">Simpan</button>`);
+}
+function saveCat(id) {
+  const d = { name: $('c-name').value.trim(), code: $('c-code').value.trim().toUpperCase(), description: $('c-desc').value.trim(), deleted: false };
+  if (S.categories.some(c => c.code === d.code && c.id !== id)) return toast('Kode sudah dipakai', 'err');
+  if (id) Object.assign(S.categories.find(c => c.id === id), d); else S.categories.push({ id: ++S.seq, ...d });
+  save(); closeModal(); render(); toast('Kategori disimpan');
+}
+function deleteCat(id, used) {
+  if (!confirm(used ? `Kategori dipakai ${used} item. Tetap hapus? Item lama tetap menampilkan kategori ini, tetapi kategori tidak bisa dipilih untuk item baru.` : 'Hapus kategori ini?')) return;
+  S.categories.find(c => c.id === id).deleted = true; save(); closeModal(); render(); toast('Kategori dihapus (soft delete)');
+}
+
+/* ---------- WhatsApp & queue ---------- */
+function chatBubble(m) {
+  const html = esc(m.text).replace(/\*(.+?)\*/g, '<b>$1</b>');
+  return `<div class="self-start max-w-[92%] bg-surface-2 rounded-xl rounded-tl-sm px-3 py-2 shadow-[0_1px_0_rgba(0,0,0,.06)]">
+    <p class="text-[13px] font-medium text-success-fg mb-1">ITREM Bot</p>
+    <p class="text-[14px] text-ink whitespace-pre-wrap font-[ui-monospace,monospace] leading-[1.45]">${html}</p>
+    <p class="text-[12px] text-muted text-right mt-1">${esc(m.at)}</p></div>`;
+}
+function viewWhatsApp() {
+  const f = S.logFilter || (S.logFilter = '');
+  const logs = S.logs.filter(l => !f || l.status === f).sort((a, b) => b.id - a.id).slice(0, 80);
+  const count = k => S.logs.filter(l => l.status === k).length;
+  return `
+  ${head('WhatsApp & Antrean', `Grup tujuan: ${esc(S.settings.group_id)} · 1 pesan untuk 1 item`, `
+    <button class="btn-secondary" onclick="doWorker()"><i data-lucide="refresh-cw" class="size-5"></i>Proses antrean</button>
+    <button class="btn-primary" onclick="doCheck()"><i data-lucide="play" class="size-5"></i>Jalankan pengecekan</button>`)}
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+    <div class="xl:col-span-7 card p-0 overflow-hidden">
+      <div class="flex flex-wrap gap-1.5 p-4 border-b border-line">
+        ${[['', 'Semua', S.logs.length], ['queued', 'Antrean', count('queued')], ['sent', 'Terkirim', count('sent')], ['failed', 'Gagal', count('failed')], ['cancelled', 'Dibatalkan', count('cancelled')]]
+          .map(([k, l, n]) => `<button class="h-10 px-3 rounded-ctrl text-xs ${f === k ? 'bg-surface-2 border border-line text-ink' : 'text-muted hover:text-ink'}" onclick="S.logFilter='${k}';render()">${l} <span class="text-muted">${n}</span></button>`).join('')}
+      </div>
+      <div class="divide-y divide-line max-h-[640px] overflow-y-auto">${logs.map(logRow).join('') || '<p class="p-8 text-center text-xs text-muted">Kosong</p>'}</div>
+    </div>
+    <div class="xl:col-span-5 card p-0 overflow-hidden">
+      <div class="flex items-center gap-3 px-4 py-3 bg-[#075E54] text-white">
+        <span class="grid place-items-center size-11 rounded-full bg-white/20"><i data-lucide="users" class="size-5"></i></span>
+        <div class="leading-tight"><p class="text-sm font-medium">IT Division — Reminder</p><p class="text-[13px] opacity-75">Preview grup WhatsApp</p></div>
+      </div>
+      <div id="chat" class="bg-wa-bg px-3 py-3 h-[600px] overflow-y-auto flex flex-col gap-2">${S.chat.map(chatBubble).join('') || '<p class="text-xs text-muted text-center py-6">Belum ada pesan</p>'}</div>
+    </div>
+  </div>`;
+}
+
+/* ---------- Settings ---------- */
+function viewSettings() {
+  const s = S.settings;
+  return `
+  ${head('Pengaturan', 'Hanya Admin — disimpan di tabel settings')}
+  <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+    <form class="card grid gap-4" onsubmit="event.preventDefault();saveSettings()">
+      <h3 class="text-sm font-medium text-ink">Reminder</h3>
+      <div><label class="label">Jam pengecekan & pengiriman harian</label><input id="s-time" type="time" class="input w-48" value="${s.check_time}" /><p class="text-[13px] text-muted mt-1">Scheduler menjalankan <code>reminders:check</code> setiap hari pada jam ini (Asia/Jakarta).</p></div>
+      <div><label class="label">Interval reminder setelah expired (hari)</label><input id="s-int" type="number" min="1" max="30" class="input w-48" value="${s.overdue_interval_days}" /><p class="text-[13px] text-muted mt-1">1 = kirim setiap hari sampai dibayar / di-stop.</p></div>
+      <h3 class="text-sm font-medium text-ink pt-2 border-t border-line">WhatsApp</h3>
+      <div><label class="label">ID grup WhatsApp</label><input id="s-group" class="input font-mono" value="${esc(s.group_id)}" /></div>
+      <label class="flex items-center gap-2 text-xs"><input id="s-enabled" type="checkbox" ${s.wa_enabled ? 'checked' : ''} /> Pengiriman aktif <span class="text-muted">(jika dimatikan, job tetap di antrean)</span></label>
+      <div class="flex gap-2 pt-2"><button class="btn-primary">Simpan pengaturan</button><button type="button" class="btn-secondary" onclick="sendTest()"><i data-lucide="send" class="size-5"></i>Kirim pesan uji</button></div>
+    </form>
+    <div class="card grid gap-3 content-start">
+      <h3 class="text-sm font-medium text-ink">Simulasi (khusus prototype)</h3>
+      <label class="flex items-center gap-2 text-xs"><input type="checkbox" ${s.api_up ? '' : 'checked'} onchange="toggleApi()" /> API WhatsApp down — job gagal & tetap di antrean</label>
+      <p class="text-[13px] text-muted leading-relaxed">Data prototype disimpan di localStorage browser ini. Di aplikasi sebenarnya, URL & token API WhatsApp ada di <code>.env</code> (<code>WHATSAPP_API_URL</code>, <code>WHATSAPP_API_TOKEN</code>).</p>
+      <button class="btn-danger w-fit" onclick="resetDemo()"><i data-lucide="rotate-ccw" class="size-5"></i>Reset data contoh</button>
+    </div>
+  </div>`;
+}
+function saveSettings() {
+  Object.assign(S.settings, { check_time: $('s-time').value || '09:00', overdue_interval_days: Math.max(1, +$('s-int').value || 1), group_id: $('s-group').value.trim(), wa_enabled: $('s-enabled').checked });
+  save(); render(); toast('Pengaturan disimpan — berlaku pada pengecekan berikutnya');
+}
+function sendTest() {
+  const l = createLog(null, 'test', null, S.today); l.message = `✅ *Pesan uji ITREM*\nKoneksi API WhatsApp & grup berhasil.\n${fmtLong(S.today)}`;
+  const w = runWorker(); save(); render(); toast(w.sent ? 'Pesan uji terkirim ke grup' : summary(null, w), w.sent ? 'ok' : 'warn');
+}
+
+/* ========================================================= */
+load(); S.openItem = null; render();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+- [Checkpoint terakhir](checkpoint-terakhir.md) — posisi kerja terakhir & langkah berikutnya (baca pertama)
+- [User profile](user-profile.md) — Indonesian, /pm workflow, plan-first, ponytail plugin
+- [ITREM safety rules](itrem-safety-rules.md) — no commit/.env/kill processes, separate delete check, no real WA/Bausec
+- [ITREM stack & conventions](itrem-stack-conventions.md) — Laravel+Inertia+React, Service-Repository, plan/ & docs locations
+- [ITREM login Bausec](itrem-login-bausec.md) — NIK-only, role mapping, no local fallback, single rejection message
+- [ITREM open items](itrem-open-items.md) — F8 sample, PHP 8.3, prod .env, screenshots
+- [laporan.json](itrem-laporan-json.md) — TIDAK lagi diperbarui (PM & agen), sejak 2026-12-02
+- [M16 tabel index](itrem-m16-tabel.md) — filter Items, sorting ala data table, compact, 1 kolom 1 data
+- [DemoSeeder](itrem-demo-seeder.md) — 100 item + 100 pembayaran demo, cara jalan, risiko WA
+- [M17 panduan edit](itrem-m17-panduan-edit.md) — Admin edit panduan di app (DB, teks+pratinjau), screenshot data demo

@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<title>ITREM · IT Reminder Management — System Guide</title>
+<style>
+@page { size: A4; margin: 14mm 12mm; }
+*{box-sizing:border-box}
+body{font-family:"Inter","Segoe UI",Arial,sans-serif;color:#1f2937;font-size:11pt;line-height:1.45;margin:0}
+code{font-family:"Cascadia Mono","Consolas",monospace;font-size:.88em;background:#f3f4f6;padding:0 3px;border-radius:3px}
+h1{font-size:26pt;margin:0 0 4px;color:#111827}h1 span{color:#1d6fd8}
+h2{font-size:17pt;color:#0f3d80;border-bottom:2px solid #2b7de0;padding-bottom:4px;margin:0 0 10px;break-before:page}
+h3{font-size:13pt;color:#5b21b6;margin:16px 0 6px}
+h2.nobreak{break-before:auto}
+h3{break-after:avoid}
+p{margin:6px 0}
+table{border-collapse:collapse;width:100%;margin:8px 0;font-size:9.5pt}
+th{background:#ebf4ff;text-align:left;border:1px solid #9ca3af;padding:4px 6px}
+td{border:1px solid #d1d5db;padding:4px 6px;vertical-align:top}
+pre, table, .box { break-inside: avoid; }
+.mermaid{text-align:center;margin:10px 0;break-inside:avoid}
+.mermaid svg{max-width:100%;max-height:235mm;height:auto}
+.cover{border-bottom:3px solid #1f2937;padding-bottom:10px;margin-bottom:12px}
+.meta{color:#4b5563;font-size:10pt}
+.box{border:2px solid #4b5563;background:#f5f6f8;border-radius:10px;padding:8px 12px;margin:10px 0}
+.box.red{border-color:#dc2626;background:#fdecec}
+.box.q{border:2px dashed #dc2626;background:#fff}
+.tag{display:inline-block;border-radius:4px;padding:0 5px;font-size:8.5pt;font-weight:800;color:#fff}
+.t-k{background:#b91c1c}.t-t{background:#ea6a2a}.t-s{background:#c99a06}.t-r{background:#6b7280}
+ol.toc{columns:2;font-size:10.5pt}
+.y{color:#15803d;font-weight:700}.n{color:#9ca3af}
+</style></head><body>
+
+<div class="cover">
+  <h1>ITREM <span>·</span> IT Reminder Management</h1>
+  <div style="font-size:13pt;color:#4b5563">System Guide: arsitektur, proses bisnis, hak akses, dan notifikasi</div>
+  <div class="meta"><b>Diperbarui 8 Desember 2026</b> · branch <code>dev</code> (<code>72ad8c7</code>) · Disusun dari: <code>routes/web.php</code>, <code>routes/console.php</code>, <code>app/Services</code>, <code>app/Repositories</code>, <code>app/Jobs</code>, <code>app/Http/Controllers</code>, <code>app/Enums</code>, <code>database/migrations</code>, <code>config/itrem.php</code>, <code>config/filesystems.php</code>, <code>phpunit.xml</code>, <code>.env.example</code>; deploy: <code>plan/deploy-jenkins.md</code> (Jenkinsfile), <code>plan/dokumentasi/14-deploy-production.md</code>; pelengkap: <code>plan/prd.md</code>, <code>plan/m18-folder-bukti-bayar.md</code>, <code>plan/m19-rename-folder-bukti-bayar.md</code>.<br>
+  Pasangan dokumen: <code>ITREM_SYSTEM_OVERVIEW.png</code> (poster 1 halaman) dan <code>ITREM_FLOWCHART.md</code> (diagram + <code>file:baris</code>).</div>
+</div>
+
+<h2 class="nobreak">0. Ringkasan</h2>
+<p>ITREM mencatat aset IT yang punya tanggal kedaluwarsa (lisensi software, domain, SSL, hosting, garansi, kontrak maintenance) lalu mengirim <b>reminder WhatsApp ke satu grup tim IT</b> pada tanggal H-n yang diatur per item, dan pesan <b>overdue</b> berulang sejak hari expired sampai item dibayar/diperpanjang atau dihentikan. User login dengan <b>NIK lewat Bausec SSO</b>; role Bausec <code>IT-admin</code> menjadi Admin, <code>Manager</code> menjadi Manager, role IT-REM lain menjadi Staff. Pengecekan berjalan sekali sehari pada jam di Settings (default 09:00 WIB) lewat scheduler Laravel; pesan dikirim worker antrean ke gateway <b>wwebjs-api</b>, dibatasi 5 pesan/menit dan di-retry sampai 24 jam. Bila koneksi WhatsApp putus, sistem mengirim <b>email peringatan</b> ke alamat di <code>.env</code>. Pembayaran menggeser tanggal expired dan membuka siklus reminder baru; bukti bayar disimpan per item di shared folder <code>SYSTEM</code> di server file. Data tersimpan di <b>SQL Server 2016</b>. Aplikasi di-deploy oleh <b>Jenkins</b> ke server Linux (Ubuntu 22.04, Nginx + PHP-FPM 8.3); server dev sudah berjalan, server produksi belum ditentukan.</p>
+
+<h3>Daftar isi</h3>
+<ol class="toc" start="0">
+<li>Ringkasan</li><li>Arsitektur &amp; cara sistem berjalan</li><li>Peta folder &amp; pola kode</li><li>State machine entitas utama</li><li>Alur proses end-to-end</li>
+<li>BP-01 Login &amp; role</li><li>BP-02 Catat item + jadwal H-n</li><li>BP-03 Cek harian</li><li>BP-04 Kirim WhatsApp</li><li>BP-05 Tindak lanjut</li><li>BP-06 Bayar &amp; Perpanjang</li><li>BP-07 Cek koneksi WhatsApp + email</li><li>BP-08 Purge bukti bayar</li>
+<li>Matriks hak akses</li><li>Matriks notifikasi</li><li>Penjadwal &amp; deployment</li><li>Temuan penting</li><li>Hal yang perlu dikonfirmasi</li>
+</ol>
+
+<h3>Konvensi penulisan path</h3>
+<table><tr><th>Singkatan</th><th>Path</th></tr>
+<tr><td><code>S/</code></td><td><code>app/Services/</code></td></tr>
+<tr><td><code>R/</code></td><td><code>app/Repositories/</code></td></tr>
+<tr><td><code>C/</code></td><td><code>app/Http/Controllers/</code></td></tr>
+<tr><td><code>J/</code></td><td><code>app/Jobs/</code></td></tr>
+<tr><td><code>M/</code></td><td><code>database/migrations/</code></td></tr></table>
+<p>Nama status ditulis seperti label di aplikasi: item <b>Active, Due Soon, In Progress, Overdue, Stopped</b>; log reminder <b>Queued, Sent, Failed, Cancelled</b>; role <b>Admin, Staff, Manager</b>. Nomor baris mengacu pada source saat dokumen ini disusun.</p>
+
+<h2>1. Arsitektur &amp; cara sistem berjalan</h2>
+<pre class="mermaid">
+flowchart LR
+    U[User browser&lt;br/&gt;Admin / Staff / Manager] --&gt;|HTTP| WEB[Laravel 12 + Inertia v3&lt;br/&gt;React 19 TS]
+    WEB --&gt;|POST /api/auth/login HTTPS| BAU[Bausec SSO]
+    WEB --&gt; DB[(SQL Server 2016&lt;br/&gt;dev: db_itrem_dev)]
+    WEB --&gt;|bukti bayar| DISK[(invoice_share&lt;br/&gt;share SYSTEM, di Linux mount /mnt/SYSTEM)]
+    TS[cron /etc/cron.d/itrem-scheduler&lt;br/&gt;www-data, php8.3 schedule:run tiap menit] --&gt; SCH[routes/console.php]
+    SCH --&gt;|reminders:check| DB
+    SCH --&gt;|whatsapp:health| WA
+    SCH --&gt;|attachments:purge| DISK
+    DB --&gt;|tabel jobs| WK[systemd itrem-queue, rencana&lt;br/&gt;queue:work --queue=whatsapp,default]
+    WK --&gt;|POST /client/sendMessage| WA[wwebjs-api&lt;br/&gt;WhatsApp gateway]
+    WA --&gt; GRP[Grup WhatsApp tim IT]
+    WK --&gt;|SMTP| MAIL[Email peringatan&lt;br/&gt;WHATSAPP_ALERT_EMAILS]
+    JK[Jenkins svr-cicd] -.-&gt;|deploy release| WEB
+</pre>
+<table><tr><th>Komponen</th><th>Teknologi / lokasi</th><th>Catatan</th></tr>
+<tr><td>Aplikasi web</td><td>Laravel 12, Inertia v3, React 19 + TypeScript, Tailwind v4, Vite, Ziggy</td><td><code>composer.json</code>, <code>package.json</code></td></tr>
+<tr><td>Database</td><td>SQL Server 2016 (<code>DB_CONNECTION=sqlsrv</code>); dev <code>db_itrem_dev</code> di 172.16.11.72:1433, driver ODBC 17 + ekstensi <code>pdo_sqlsrv</code> untuk PHP 8.3. Tes otomatis: SQLite <code>:memory:</code></td><td><code>config/database.php:100</code>, <code>phpunit.xml:26-27</code>; <code>.env.example:24</code> masih <code>sqlite</code></td></tr>
+<tr><td>Server app dev</td><td><code>svr-ctc-dev</code> 172.16.10.39, Ubuntu 22.04, Nginx port 9119, PHP-FPM 8.3 berdampingan dengan PHP 8.1 aplikasi lain (<code>php</code> default tetap 8.1; ITREM memanggil <code>php8.3</code>)</td><td><code>plan/dokumentasi/14-deploy-production.md</code> §3B</td></tr>
+<tr><td>CI/CD</td><td>Jenkins <code>svr-cicd</code> 172.16.10.54 (Ubuntu 22.04)</td><td><code>plan/deploy-jenkins.md</code> §4</td></tr>
+<tr><td>Server produksi</td><td>Belum ditentukan (IP, port, DB masih placeholder)</td><td><code>14-deploy-production.md</code> §3C</td></tr>
+<tr><td>Antrean</td><td>Driver <code>database</code> (tabel <code>jobs</code>); antrean <code>whatsapp</code> dan <code>default</code></td><td><code>J/SendWhatsAppReminder.php:21</code>, <code>app/Mail/WhatsAppDownMail.php</code></td></tr>
+<tr><td>Login</td><td>Bausec SSO, <code>POST {BAUSEC_URL}/api/auth/login</code>, app <code>IT-REM</code></td><td><code>config/itrem.php:25-30</code></td></tr>
+<tr><td>WhatsApp</td><td>wwebjs-api: <code>POST /client/sendMessage/{session}</code>, <code>GET /session/status/{session}</code>, header <code>x-api-key</code> opsional</td><td><code>S/WhatsApp/WhatsAppClient.php</code></td></tr>
+<tr><td>Email</td><td>SMTP (<code>MAIL_*</code>), hanya untuk peringatan WhatsApp &amp; email uji</td><td><code>S/WhatsAppHealthService.php</code></td></tr>
+<tr><td>Bukti bayar</td><td>Disk <code>invoice_share</code> (root = <code>INVOICE_SHARE_PATH</code>): share <code>\\172.16.10.24\it\IT INFRA\All Tagihan\SYSTEM</code>. Di server Linux di-mount CIFS ke <code>/mnt/SYSTEM</code> dan <code>.env</code> server berisi <code>INVOICE_SHARE_PATH=/mnt/SYSTEM</code>; path UNC hanya untuk PC Windows. Disk <code>local</code> (<code>storage/app/private</code>) untuk dev/tes</td><td><code>config/filesystems.php:51-56</code>, <code>config/itrem.php:33-36</code>, <code>14-deploy-production.md</code> P12, P15</td></tr>
+<tr><td>Export / PDF</td><td><code>maatwebsite/excel</code> (maks. 10.000 baris), <code>barryvdh/laravel-dompdf</code> (Panduan PDF)</td><td><code>config/itrem.php:39-41</code></td></tr></table>
+<h3>Siklus request</h3>
+<p>Semua route aplikasi ada di <code>routes/web.php</code>. Route tamu: <code>/login</code>. Route lain di grup <code>auth</code> + <code>auth.session</code> (baris 27). Otorisasi dipasang di route dengan middleware <code>can:</code>: Gate <code>admin</code> (role Admin) dan <code>manage-items</code> (Admin atau Staff) di <code>app/Providers/AppServiceProvider.php:228,235</code>, plus <code>app/Policies/ItemPolicy.php</code>. Controller memanggil Service, Service memanggil Repository, Repository memakai Model Eloquent. Setiap action dibungkus <code>try/catch</code> dan <code>reportError</code> (<code>C/Controller.php:35</code>) yang mencatat metadata route tanpa isi request.</p>
+<h3>Hal penting</h3>
+<ul>
+<li>Nilai Settings (jam cek, interval overdue, saklar Pengiriman aktif) ada di tabel <code>settings</code> dan di-cache; bila kosong memakai <code>config/itrem.php</code> (<code>S/SettingService.php:28-31</code>).</li>
+<li>ID grup WhatsApp dan email peringatan <b>hanya</b> dari <code>.env</code> (<code>WHATSAPP_GROUP_ID</code>, <code>WHATSAPP_ALERT_EMAILS</code>), tidak bisa diubah dari UI (<code>config/itrem.php:18-20</code>).</li>
+<li>Zona waktu logika reminder: <code>Asia/Jakarta</code> (<code>config/itrem.php:7</code>).</li>
+<li>Data dihapus = soft delete, kecuali <code>reminder_logs</code> dan <code>settings</code>.</li>
+</ul>
+
+<h2>2. Peta folder &amp; pola kode</h2>
+<table><tr><th>Folder</th><th>Isi</th></tr>
+<tr><td><code>app/Http/Controllers</code></td><td>15 controller: Auth, Dashboard, Calendar, Item, Payment, Attachment, Export, ReminderLog, SettingsGeneral, User, Category, Vendor, Department, Profile, Manual</td></tr>
+<tr><td><code>app/Http/Requests</code></td><td>Validasi FormRequest per form (Item, Payment, Attachment, Login, Settings, dll.)</td></tr>
+<tr><td><code>app/Services</code></td><td>Logika bisnis: <code>ItemService</code>, <code>PaymentService</code>, <code>ReminderCheckService</code>, <code>ReminderMessageService</code>, <code>ReminderLogService</code>, <code>WhatsAppHealthService</code>, <code>AttachmentService</code>, <code>SettingService</code>, <code>Auth/BausecAuthService</code>, <code>WhatsApp/WhatsAppClient</code>, dll.</td></tr>
+<tr><td><code>app/Repositories</code></td><td>Query Eloquent per tabel (konkret, tanpa interface); trait <code>Concerns/SortsByWhitelist</code> untuk sort tabel</td></tr>
+<tr><td><code>app/Jobs</code></td><td><code>SendWhatsAppReminder</code></td></tr>
+<tr><td><code>app/Mail</code></td><td><code>WhatsAppDownMail</code></td></tr>
+<tr><td><code>app/Enums</code></td><td><code>ItemStatus</code>, <code>ReminderStatus</code>, <code>ReminderType</code>, <code>UserRole</code>, <code>SettingType</code></td></tr>
+<tr><td><code>routes/console.php</code></td><td>Perintah <code>reminders:check</code>, <code>whatsapp:health</code>, <code>attachments:purge</code> + jadwalnya</td></tr>
+<tr><td><code>resources/js/Pages</code></td><td>Halaman React: Auth, Dashboard, Calendar, Items, Payments, Reminders, Master, Settings, Profile, Manual</td></tr>
+<tr><td><code>docs/manual</code></td><td>Panduan per role (Markdown), bisa diedit Admin (tabel <code>manual_chapters</code>)</td></tr></table>
+<h3>Pola standar transaksi</h3>
+<p>Route (<code>can:</code>) → FormRequest (validasi) → Controller (<code>try/catch</code>, flash pesan) → Service (<code>DB::transaction</code>, aturan bisnis, <code>DomainException</code> untuk aturan yang dilanggar) → Repository → Model. Contoh: <code>POST /items/{item}/pay</code> → <code>PaymentRequest</code> → <code>C/PaymentController.php:51</code> → <code>S/PaymentService.php:71</code> → <code>R/PaymentRepository</code>, <code>R/ItemRepository</code>, <code>R/ReminderScheduleRepository</code>.</p>
+<h3>Kelompok tabel</h3>
+<table><tr><th>Kelompok</th><th>Tabel</th><th>Migration</th></tr>
+<tr><td>Master</td><td><code>categories</code> (7 bawaan: LIC, DOM, SSL, WEB, PWEB, WAR, MNT), <code>vendors</code>, <code>departments</code>, <code>users</code> (+ <code>nik</code>, <code>role</code>, <code>department_id</code>, <code>phone</code>)</td><td><code>M/2026_01_01_000001..3</code>, <code>2026_12_01_000001</code></td></tr>
+<tr><td>Transaksi</td><td><code>items</code>, <code>reminder_schedules</code> (unique <code>item_id, days_before</code>), <code>reminder_logs</code>, <code>payments</code> (unique <code>item_id, period_year, period_month</code>), <code>attachments</code> (polymorphic, kolom <code>disk</code>)</td><td><code>M/2026_01_01_000004..7</code>, <code>2026_11_30_000001</code></td></tr>
+<tr><td>Sistem</td><td><code>settings</code>, <code>manual_chapters</code>, <code>jobs</code>, <code>failed_jobs</code>, <code>sessions</code>, <code>cache</code></td><td><code>M/0001_01_01_*</code>, <code>2026_01_01_000008</code>, <code>2026_12_02_000001</code></td></tr></table>
+<p>Kolom biaya item, jumlah bayar, lokasi, kontak vendor, dan nomor referensi item sudah dihapus (<code>M/2026_11_27_*</code>).</p>
+<p><b>Kompatibel SQL Server</b> (commit <code>48754da</code>): <code>noActionOnDelete</code> pengganti RESTRICT (<code>M/2026_01_01_000004…:14</code>, <code>000007…:14</code>); <code>reminder_logs.reminder_schedule_id</code> NO ACTION di <code>sqlsrv</code> untuk menghindari dua jalur cascade (<code>000006…:18</code>); unique terfilter <code>WHERE … IS NOT NULL</code> untuk <code>users.nik</code>/<code>email</code> (<code>M/2026_12_01_000001…:25-26</code>); unique gabungan <code>reminder_logs (item_id, type, cycle_expiry_date, scheduled_for)</code> (<code>000006…:31</code>).</p>
+
+<h2>3. State machine entitas utama</h2>
+<h3>3.1 Item</h3>
+<pre class="mermaid">
+stateDiagram-v2
+    [*] --&gt; Active: create item
+    Active --&gt; DueSoon: masuk H-n terbesar
+    DueSoon --&gt; Overdue: tanggal expired tiba
+    Active --&gt; Overdue: expired sudah lewat saat disimpan
+    Active --&gt; InProgress: markInProgress
+    DueSoon --&gt; InProgress: markInProgress
+    Overdue --&gt; InProgress: markInProgress
+    InProgress --&gt; Active: cancelInProgress / Bayar (dihitung ulang)
+    InProgress --&gt; DueSoon: cancelInProgress (dihitung ulang)
+    InProgress --&gt; Overdue: cancelInProgress (dihitung ulang)
+    Overdue --&gt; Active: Bayar &amp; Perpanjang (dihitung ulang)
+    DueSoon --&gt; Active: Bayar &amp; Perpanjang (dihitung ulang)
+    Active --&gt; Stopped: stop + alasan
+    DueSoon --&gt; Stopped: stop + alasan
+    Overdue --&gt; Stopped: stop + alasan
+    InProgress --&gt; Stopped: stop + alasan
+    Stopped --&gt; Active: reactivate (dihitung ulang)
+</pre>
+<table><tr><th>Transisi</th><th>Siapa</th><th>File</th></tr>
+<tr><td>Hitung ulang Active / Due Soon / Overdue</td><td>Sistem: simpan item, bayar, <code>reminders:check</code></td><td><code>S/ItemService.php:96</code>, <code>:202</code></td></tr>
+<tr><td>Due Soon</td><td>sejak hari ini ≥ expired − H-n terbesar</td><td><code>S/ItemService.php:205-209</code></td></tr>
+<tr><td>Overdue</td><td>sejak hari ini ≥ tanggal expired</td><td><code>S/ItemService.php:208</code></td></tr>
+<tr><td>→ In Progress</td><td>Admin, Staff (dari Active/Due Soon/Overdue)</td><td><code>S/ItemService.php:106</code></td></tr>
+<tr><td>In Progress → dihitung ulang</td><td>Admin, Staff</td><td><code>S/ItemService.php:116</code></td></tr>
+<tr><td>→ Stopped (+ alasan)</td><td>Admin, Staff</td><td><code>S/ItemService.php:126</code></td></tr>
+<tr><td>Stopped → dihitung ulang</td><td>Admin, Staff</td><td><code>S/ItemService.php:141</code></td></tr>
+<tr><td>Bayar → Active lalu dihitung ulang</td><td>Admin, Staff</td><td><code>S/PaymentService.php:96-98</code></td></tr></table>
+<h3>3.2 Log reminder</h3>
+<pre class="mermaid">
+stateDiagram-v2
+    [*] --&gt; Queued: cek harian, jadwal jatuh hari ini
+    [*] --&gt; Cancelled: catch-up, jadwal tertinggal yang bukan H-n terkecil
+    Queued --&gt; Sent: API WA sukses
+    Queued --&gt; Cancelled: item dihapus / Stopped / expired berubah
+    Queued --&gt; Failed: timeout respons atau retry lewat 24 jam
+    Failed --&gt; Queued: Admin Kirim ulang
+</pre>
+<table><tr><th>Transisi</th><th>File</th></tr>
+<tr><td>Buat Queued / Cancelled (catch-up)</td><td><code>S/ReminderCheckService.php:68-91</code></td></tr>
+<tr><td>Queued → Cancelled (item dihapus, Stopped, atau expired sudah berubah)</td><td><code>S/ReminderLogService.php:39-43</code></td></tr>
+<tr><td>Queued → Sent</td><td><code>S/ReminderLogService.php:60</code></td></tr>
+<tr><td>Queued → Failed (timeout respons)</td><td><code>S/ReminderLogService.php:52-55</code></td></tr>
+<tr><td>Queued → Failed (lewat 24 jam)</td><td><code>J/SendWhatsAppReminder.php:24,53</code></td></tr>
+<tr><td>Failed → Queued (Kirim ulang, Admin)</td><td><code>S/ReminderLogService.php:76</code></td></tr></table>
+<h3>3.3 Pola status per siklus</h3>
+<pre class="mermaid">
+flowchart LR
+    A[Active] --&gt; B[Due Soon&lt;br/&gt;sejak H-n terbesar] --&gt; C[Overdue&lt;br/&gt;sejak hari expired]
+    C --&gt;|Bayar &amp; Perpanjang| A
+    B --&gt;|Bayar &amp; Perpanjang| A
+    A &amp; B &amp; C -.-&gt;|manual| D[In Progress]
+    A &amp; B &amp; C &amp; D -.-&gt;|manual + alasan| E[Stopped]
+</pre>
+
+<h2>4. Alur proses end-to-end</h2>
+<pre class="mermaid">
+flowchart TD
+    A[BP-01 Login] --&gt; B[BP-02 Admin/Staff catat item + jadwal H-n]
+    B --&gt; C[Status dihitung: Active / Due Soon / Overdue]
+    C --&gt; D[BP-03 reminders:check di jam Settings]
+    D --&gt; E{Tanggal kirim jatuh hari ini?}
+    E -- Tidak --&gt; D
+    E -- Ya --&gt; F[Log Queued + job SendWhatsAppReminder]
+    F --&gt; G[BP-04 worker kirim ke grup WA]
+    G --&gt; H{Berhasil?}
+    H -- Ya --&gt; I[Log Sent]
+    H -- Tidak, error API --&gt; J[Retry 1/5/15/30/60 mnt s.d. 24 jam]
+    J --&gt; K[Log Failed → Admin Kirim ulang]
+    I --&gt; L{Tindak lanjut user}
+    L -- In Progress --&gt; D
+    L -- Stop --&gt; M[Stopped: reminder berhenti]
+    L -- BP-06 Bayar &amp; Perpanjang --&gt; N[Expired baru, jadwal baru, siklus baru]
+    N --&gt; D
+    M -- Aktifkan kembali --&gt; D
+</pre>
+<p>Admin atau Staff mencatat item beserta tanggal expired dan jadwal H-n (misalnya H-30, H-7, H-1). Status langsung dihitung. Setiap hari pada jam cek, scheduler menjalankan <code>reminders:check</code>: semua item kecuali Stopped dihitung ulang statusnya, lalu untuk jadwal yang jatuh hari itu dibuat satu baris <code>reminder_logs</code> berstatus Queued beserta job antrean. Worker mengirim pesan ke grup WhatsApp tim IT dengan batas 5 pesan per menit. Jika item belum dibayar sampai hari expired, pesan berganti menjadi overdue dan dikirim tiap N hari. Tim bisa menandai item In Progress (reminder tetap berjalan), menghentikan reminder (Stopped, wajib alasan), atau mencatat pembayaran. Pembayaran menggeser tanggal expired, memasang jadwal baru, dan otomatis membatalkan job dari siklus lama.</p>
+
+<h2>5. BP-01 Login &amp; role</h2>
+<pre class="mermaid">
+flowchart TD
+    A[GET /login] --&gt; B[POST /login&lt;br/&gt;throttle:login 5/menit per NIK+IP&lt;br/&gt;AppServiceProvider.php:230]
+    B --&gt; C[C/AuthController.php:29 store]
+    C --&gt; D[S/Auth/BausecAuthService.php:31 login]
+    D --&gt; E{Bausec bisa dihubungi?}
+    E -- Tidak --&gt; E1[Flash: Server login Bausec tidak bisa dihubungi&lt;br/&gt;AuthController.php:37-40]
+    E -- Ya --&gt; F{HTTP 4xx?&lt;br/&gt;BausecAuthService.php:43}
+    F -- Ya --&gt; R[Tolak: NIK atau password salah.]
+    F -- Tidak --&gt; G{Ada role app IT-REM?&lt;br/&gt;BausecAuthService.php:77}
+    G -- Tidak --&gt; R
+    G -- Ya --&gt; H[IT-admin = Admin, Manager = Manager, lainnya = Staff&lt;br/&gt;BausecAuthService.php:21]
+    H --&gt; I[⚠ Petakan field nik/name/email&lt;br/&gt;BausecAuthService.php:56-63]
+    I --&gt; J[S/UserService.php:49 syncFromBausec&lt;br/&gt;cocokkan hanya NIK]
+    J --&gt; K{User lokal di-soft delete?}
+    K -- Ya --&gt; R
+    K -- Tidak --&gt; L[Auth::login + regenerate session]
+    L --&gt; M{Route}
+    M -- semua role --&gt; N[Dashboard, Items, Pembayaran, Calendar,&lt;br/&gt;Master Data, Log Reminder, Panduan, Export]
+    M -- can:manage-items Admin/Staff --&gt; O[Tambah/ubah/hapus item, aksi status, Bayar]
+    M -- can:admin --&gt; P[Settings, User, edit/hapus pembayaran,&lt;br/&gt;Kirim ulang, edit Panduan]
+</pre>
+<ul>
+<li>Tidak ada login lokal maupun jalur darurat. Password tidak disimpan; user lokal mendapat password acak 40 karakter (<code>S/UserService.php:64</code>).</li>
+<li>User lokal dicocokkan <b>hanya lewat NIK</b> (<code>S/UserService.php:51</code>); email Bausec yang sudah dipakai user lain dilewati (<code>:58-60</code>).</li>
+<li>Semua penolakan memakai satu pesan "NIK atau password salah."; alasan asli hanya di log (<code>BausecAuthService.php:18,98-103</code>).</li>
+<li>Password sama dengan NIK → flash peringatan untuk ganti password di Bausec (<code>C/AuthController.php:50-52</code>).</li>
+</ul>
+<div class="box q">? Nama field respons Bausec (<code>user.nik/username/name/full_name/email</code>) dan kode HTTP untuk password salah masih tebakan (<code>BausecAuthService.php:43,56</code>). Perlu contoh respons asli.</div>
+
+<h2>6. BP-02 Catat item + jadwal H-n</h2>
+<pre class="mermaid">
+flowchart TD
+    A[POST /items&lt;br/&gt;can:create Item, routes/web.php:45-48] --&gt; B[ItemRequest: jadwal min 1,&lt;br/&gt;tiap H-n 0-365, unik&lt;br/&gt;app/Http/Requests/ItemRequest.php:29-30]
+    B --&gt; C[C/ItemController.php:49 store]
+    C --&gt; D[S/ItemService.php:66 create&lt;br/&gt;transaksi DB]
+    D --&gt; E[R/ItemRepository create, status Active]
+    E --&gt; F[R/ReminderScheduleRepository.php:22 sync&lt;br/&gt;yang hilang soft delete, yang pernah dihapus restore]
+    F --&gt; G[S/ItemService.php:96 refreshStatus]
+    G --&gt; H{hari ini &gt;= expired?}
+    H -- Ya --&gt; O[Overdue]
+    H -- Tidak --&gt; I{hari ini &gt;= expired - H-n terbesar?}
+    I -- Ya --&gt; DS[Due Soon]
+    I -- Tidak --&gt; AC[Active]
+</pre>
+<ul>
+<li>Jadwal minimal 1, tiap nilai 0–365 hari dan tidak boleh kembar (<code>app/Http/Requests/ItemRequest.php:29-30</code>). Form punya tombol cepat H-30, H-14, H-7, H-3, H-1.</li>
+<li>Jadwal disinkron: yang dihapus di-soft delete, nilai yang pernah dihapus di-restore (<code>R/ReminderScheduleRepository.php:22</code>).</li>
+<li>Hapus item = soft delete; jadwal dan pembayaran tetap, job antre dibatalkan saat diproses (<code>S/ItemService.php:90</code>).</li>
+</ul>
+<h3>Ubah nama item → rename folder bukti bayar (M19)</h3>
+<pre class="mermaid">
+flowchart TD
+    A[PUT /items/item&lt;br/&gt;C/ItemController.php:82 update] --&gt; B[S/ItemService.php:77 update&lt;br/&gt;transaksi DB: item + jadwal + refreshStatus]
+    B --&gt; C{Nama item berubah?&lt;br/&gt;:86}
+    C -- Tidak --&gt; OK[Flash sukses]
+    C -- Ya --&gt; D[S/AttachmentService.php:159 renameItemFolders]
+    D --&gt; E[Bukti bayar item, termasuk yang terhapus&lt;br/&gt;format baru saja, per disk dan bulan]
+    E --&gt; F[Pindah folder lalu update attachments.path&lt;br/&gt;:193 moveFolder]
+    F --&gt; G{Berhasil semua?}
+    G -- Ya --&gt; OK
+    G -- Tidak --&gt; W[Item tetap tersimpan, file di folder lama&lt;br/&gt;flash warning, ItemController.php:92-94]
+</pre>
+<ul>
+<li>Semua folder <code>invoices/{Y}/{Bln}/{id} - {nama lama}</code> di setiap bulan ikut di-rename, lalu <code>attachments.path</code> diperbarui dalam satu transaksi (<code>R/AttachmentRepository::movePaths</code>). Bila folder tujuan sudah ada, file digabung; bila update DB gagal, file dikembalikan (<code>S/AttachmentService.php:193-222</code>).</li>
+<li><code>ItemService::update</code> mengembalikan <code>bool</code>; <code>false</code> = item tersimpan tetapi folder gagal diganti namanya. Controller menampilkan peringatan "Folder bukti bayar belum bisa diganti namanya…" (<code>C/ItemController.php:92-94</code>).</li>
+<li>File format lama <code>invoices/Y/m/{payment_id}</code> tidak disentuh.</li>
+</ul>
+
+<h2>7. BP-03 Cek harian (<code>reminders:check</code>)</h2>
+<pre class="mermaid">
+flowchart TD
+    A[schedule:run tiap menit] --&gt; B{Jam = reminder.check_time?&lt;br/&gt;routes/console.php:25-29}
+    B -- Tidak --&gt; Z[selesai]
+    B -- Ya --&gt; C[S/ReminderCheckService.php:27 run]
+    C --&gt; D[R/ItemRepository.php:164 dueForCheck&lt;br/&gt;semua item kecuali Stopped, per 500]
+    D --&gt; E[refreshStatus per item&lt;br/&gt;ReminderCheckService.php:35]
+    E --&gt; F{sisa hari &gt; 0?&lt;br/&gt;:51}
+    F -- Ya --&gt; G[Jadwal dengan H-n &gt;= sisa hari&lt;br/&gt;:53]
+    G --&gt; H[H-n terkecil = Queued,&lt;br/&gt;sisanya Cancelled 'dilewati: catch-up'&lt;br/&gt;:54-57]
+    F -- Tidak --&gt; I{hari lewat habis dibagi interval?&lt;br/&gt;:58}
+    I -- Ya --&gt; J[Overdue = Queued&lt;br/&gt;hari H-0 ikut, pesan 'hari ini']
+    I -- Tidak --&gt; Z
+    H --&gt; K[Pesan dibuat&lt;br/&gt;S/ReminderMessageService.php:108]
+    J --&gt; K
+    K --&gt; L[createUnlessExists&lt;br/&gt;R/ReminderLogRepository.php:23]
+    L --&gt; M{Unique violation?&lt;br/&gt;log sudah ada}
+    M -- Ya --&gt; N[Lewati, tanpa job]
+    M -- Tidak --&gt; P[Queued → dispatch SendWhatsAppReminder afterCommit&lt;br/&gt;:85]
+</pre>
+<ul>
+<li><b>Catch-up:</b> bila beberapa tanggal kirim terlewat (mis. server mati), hanya jadwal dengan H-n terkecil yang dikirim; sisanya dicatat Cancelled "dilewati: catch-up" (<code>ReminderCheckService.php:52-57</code>).</li>
+<li><b>Overdue:</b> dikirim bila jumlah hari lewat habis dibagi <code>overdue_interval_days</code> (minimal 1). Hari expired termasuk (pesan "hari ini").</li>
+<li>Perintah bisa disimulasikan: <code>php artisan reminders:check --date=YYYY-MM-DD</code> (<code>routes/console.php:16</code>).</li>
+<li>Anti dobel: unique gabungan <code>(item_id, type, cycle_expiry_date, scheduled_for)</code> (<code>M/2026_01_01_000006_create_reminder_logs_table.php:31</code>, dipulihkan 2026-12-04); job hanya dibuat bila insert log berhasil.</li>
+</ul>
+
+<h2>8. BP-04 Kirim WhatsApp</h2>
+<pre class="mermaid">
+flowchart TD
+    A[queue:work --queue=whatsapp,default] --&gt; B[J/SendWhatsAppReminder.php:46 handle&lt;br/&gt;queue whatsapp, :21]
+    B --&gt; C[RateLimited whatsapp: 1 izin per 60/N detik&lt;br/&gt;AppServiceProvider.php:233, N = WHATSAPP_PER_MINUTE]
+    C --&gt; D[S/ReminderLogService.php:32 send]
+    D --&gt; E{Status log masih Queued?}
+    E -- Tidak --&gt; X[selesai]
+    E -- Ya --&gt; F{Item ada, bukan Stopped,&lt;br/&gt;expired = cycle_expiry_date?&lt;br/&gt;:40}
+    F -- Tidak --&gt; G[Cancelled]
+    F -- Ya --&gt; H{Pengiriman aktif?&lt;br/&gt;:45}
+    H -- Tidak --&gt; I[release 600 detik&lt;br/&gt;SendWhatsAppReminder.php:49]
+    H -- Ya --&gt; J[attempts+1, WhatsAppClient::sendToGroup&lt;br/&gt;S/WhatsApp/WhatsAppClient.php:57]
+    J --&gt; K{Hasil}
+    K -- sukses --&gt; L[Sent + provider_message_id]
+    K -- timeout respons --&gt; M[⚠ Failed langsung&lt;br/&gt;pesan mungkin sudah masuk]
+    K -- error lain --&gt; N[catat error, throw&lt;br/&gt;backoff 60/300/900/1800/3600 dtk&lt;br/&gt;SendWhatsAppReminder.php:29]
+    N --&gt; O{lewat 24 jam?&lt;br/&gt;retryUntil :24}
+    O -- Tidak --&gt; C
+    O -- Ya --&gt; P[Failed&lt;br/&gt;failed :53]
+    P --&gt; Q[Admin Kirim ulang&lt;br/&gt;POST /reminders/log/retry, can:admin&lt;br/&gt;ReminderLogService.php:76]
+    M --&gt; Q
+    Q --&gt; D
+</pre>
+<table><tr><th>Parameter</th><th>Nilai</th><th>Sumber</th></tr>
+<tr><td>Antrean</td><td><code>whatsapp</code> (worker wajib <code>--queue=whatsapp,default</code>)</td><td><code>J/SendWhatsAppReminder.php:21</code></td></tr>
+<tr><td>Batas kirim</td><td><code>WHATSAPP_PER_MINUTE</code> (default 5) dibagi rata, 1 pesan tiap 12 detik</td><td><code>AppServiceProvider.php:233</code></td></tr>
+<tr><td>Retry</td><td>jeda 60, 300, 900, 1800, 3600 detik, sampai 24 jam</td><td><code>J/SendWhatsAppReminder.php:24-32</code></td></tr>
+<tr><td>Timeout respons</td><td><code>WHATSAPP_TIMEOUT</code> 45 detik (harus &lt; <code>retry_after</code> 90)</td><td><code>config/itrem.php:15</code>, <code>config/queue.php:42</code></td></tr>
+<tr><td>Pengiriman dijeda</td><td>job di-release 600 detik, tetap antre</td><td><code>J/SendWhatsAppReminder.php:49</code></td></tr>
+<tr><td>Validasi tujuan</td><td>ID grup harus berakhiran <code>@g.us</code></td><td><code>WhatsAppClient.php:62</code></td></tr></table>
+<div class="box red"><span class="tag t-s">SEDANG</span> Timeout respons langsung menjadi Failed karena pesan mungkin sudah masuk; Kirim ulang tanpa memeriksa grup bisa menghasilkan pesan dobel. API WhatsApp diakses lewat HTTP (default <code>http://localhost:3000</code>).</div>
+
+<h2>9. BP-05 Tindak lanjut (In Progress / Stop / Aktifkan kembali)</h2>
+<pre class="mermaid">
+flowchart TD
+    A[Detail item] --&gt; B{Aksi Admin/Staff&lt;br/&gt;routes/web.php:49-54, can:update item}
+    B -- POST in-progress --&gt; C{Status Active/Due Soon/Overdue?&lt;br/&gt;ItemService.php:108}
+    C -- Ya --&gt; C1[In Progress&lt;br/&gt;reminder tetap dikirim]
+    C -- Tidak --&gt; E1[Error DomainException]
+    B -- DELETE in-progress --&gt; D[Hitung ulang status&lt;br/&gt;ItemService.php:116]
+    B -- POST stop + alasan --&gt; F{Sudah Stopped?}
+    F -- Ya --&gt; E1
+    F -- Tidak --&gt; F1[Stopped + stopped_at/by/reason&lt;br/&gt;ItemService.php:126&lt;br/&gt;job antre jadi Cancelled saat dieksekusi]
+    B -- POST reactivate --&gt; G{Stopped?}
+    G -- Ya --&gt; G1[Hitung ulang status, kosongkan data stop&lt;br/&gt;ItemService.php:141]
+    G -- Tidak --&gt; E1
+</pre>
+<p>Route <code>routes/web.php:49-54</code> dengan <code>can:update,item</code> (Admin, Staff). In Progress hanya penanda "sedang diurus": status tidak dihitung ulang otomatis, tetapi reminder tetap dikirim karena <code>dueForCheck</code> hanya mengecualikan Stopped. Stop wajib alasan (<code>StopItemRequest</code>). Item Stopped tidak bisa dibayar sebelum diaktifkan kembali (<code>PaymentService.php:154-158</code>).</p>
+
+<h2>10. BP-06 Bayar &amp; Perpanjang</h2>
+<pre class="mermaid">
+flowchart TD
+    A[GET/POST /items/item/pay&lt;br/&gt;can:manage-items, routes/web.php:56-59] --&gt; B[PaymentRequest: periode, invoice,&lt;br/&gt;tgl bayar, expired baru, jadwal, bukti opsional]
+    B --&gt; C[C/PaymentController.php:51 store]
+    C --&gt; D[S/PaymentService.php:71 pay]
+    D --&gt; E{Item Stopped?&lt;br/&gt;:154}
+    E -- Ya --&gt; E1[Error: aktifkan kembali dulu]
+    E -- Tidak --&gt; F{Periode sudah dibayar?&lt;br/&gt;:77-80}
+    F -- Ya --&gt; F1[Error validasi + link pembayaran lama]
+    F -- Tidak --&gt; G{Expired baru &gt; expired sekarang?&lt;br/&gt;:81}
+    G -- Tidak --&gt; G1[Error validasi]
+    G -- Ya --&gt; H[Simpan payment atau restore baris terhapus&lt;br/&gt;previous_expiry_date dicatat]
+    H --&gt; I[Item: expiry_date baru, status Active&lt;br/&gt;:96]
+    I --&gt; J[Sync jadwal + refreshStatus&lt;br/&gt;:97-98]
+    J --&gt; K{Ada file bukti?&lt;br/&gt;PaymentController.php:66}
+    K -- Ya --&gt; L[S/AttachmentService.php:34 store&lt;br/&gt;disk INVOICE_DISK, folder :225&lt;br/&gt;invoices/Thn/Bln/id - nama item/uuid.ext]
+    L --&gt; L1{Disk bisa ditulis?}
+    L1 -- Tidak --&gt; L2[Pembayaran tetap tercatat,&lt;br/&gt;flash error bukti gagal]
+    K -- Tidak --&gt; M[Selesai]
+    L1 -- Ya --&gt; M
+    M --&gt; N[Job siklus lama jadi Cancelled saat dieksekusi&lt;br/&gt;expired != cycle_expiry_date]
+</pre>
+<ul>
+<li>Satu pembayaran per item per periode (bulan/tahun). Periode yang pernah dihapus dipakai ulang dengan me-restore barisnya (<code>PaymentService.php:93</code>).</li>
+<li>Bukti bayar: PDF/JPG, maks. 5 MB per file, maks. 10 file; nama file di disk UUID, nama asli di DB. Gagal simpan bukti tidak membatalkan pembayaran (<code>C/PaymentController.php:65-74</code>).</li>
+<li>Folder (M18): <code>invoices/{Y}/{Bln}/{item_id} - {nama item bersih}/{uuid}.{ext}</code>, bulan Indonesia (Jan … Agu … Des), nama dibersihkan dari karakter terlarang di share Windows, maks. 60 karakter (<code>S/AttachmentService.php:225-240</code>). File format lama <code>invoices/Y/m/{payment_id}</code> tetap di tempatnya.</li>
+<li>Pemilik file di share = akun layanan mount; pengunggah tercatat di <code>attachments.uploaded_by</code>. Bila <code>INVOICE_SHARE_PATH</code> di server Linux masih path UNC, upload gagal dengan pesan "penyimpanan bukti bayar tidak bisa diakses" (<code>C/PaymentController.php:72</code>, <code>C/AttachmentController.php:26</code>).</li>
+<li>Bukti bayar yang dihapus disimpan sebagai backup <code>INVOICE_RETENTION_DAYS</code> (30) hari dan bisa dipulihkan, lalu dihapus permanen oleh BP-08.</li>
+<li>Edit/hapus pembayaran: Admin saja. Hapus pembayaran tidak mengembalikan tanggal expired item.</li>
+</ul>
+
+<h2>11. BP-07 Cek koneksi WhatsApp + email peringatan</h2>
+<pre class="mermaid">
+flowchart TD
+    A[whatsapp:health tiap 5 menit&lt;br/&gt;routes/console.php:31-36] --&gt; B[S/WhatsAppHealthService.php:196 check]
+    B --&gt; C[GET /session/status/session&lt;br/&gt;WhatsAppClient.php:25]
+    C --&gt; D{state = CONNECTED?}
+    D -- Ya --&gt; E[Simpan status di settings whatsapp.health]
+    D -- Tidak --&gt; F{Belum pernah dikirim atau&lt;br/&gt;terakhir &gt;= 6 jam lalu?&lt;br/&gt;:209}
+    F -- Tidak --&gt; E
+    F -- Ya --&gt; G{WHATSAPP_ALERT_EMAILS terisi?}
+    G -- Tidak --&gt; E
+    G -- Ya --&gt; H[Mail::queue WhatsAppDownMail&lt;br/&gt;queue default, app/Mail/WhatsAppDownMail.php]
+    H --&gt; E
+</pre>
+<p>Status disimpan di setting <code>whatsapp.health</code> dan ditampilkan di Settings → Umum serta topbar. Email pertama dikirim saat status berubah menjadi terputus, lalu pengingat paling sering sekali per 6 jam selama masih terputus (<code>S/WhatsAppHealthService.php:176,209-213</code>). Isi email: sejak kapan, state, pesan API, jumlah reminder tertahan, langkah pemulihan (ping, restart session, scan QR), link ke Settings. API key tidak dicantumkan. Admin juga bisa menekan <b>Cek sekarang</b>, <b>Restart WhatsApp</b>, <b>Kirim pesan uji</b>, dan <b>Kirim email uji</b> (<code>routes/web.php:74-79</code>).</p>
+
+<h2>12. BP-08 Purge bukti bayar</h2>
+<pre class="mermaid">
+flowchart TD
+    A[attachments:purge harian 00:00&lt;br/&gt;routes/console.php:38-43] --&gt; B[S/AttachmentService.php:100 purge]
+    B --&gt; C[Bukti terhapus lebih lama dari INVOICE_RETENTION_DAYS&lt;br/&gt;default 30, config/itrem.php:35]
+    C --&gt; D{Disk bisa dibaca?&lt;br/&gt;folder invoices ada, :110}
+    D -- Tidak --&gt; E[Lewati, log error, coba lagi besok]
+    D -- Ya --&gt; F{File ada?}
+    F -- Tidak --&gt; G[Hapus baris, log warning]
+    F -- Ya --&gt; H[Hapus file lalu baris]
+</pre>
+<p>Disk yang tidak terbaca (misalnya shared folder tidak bisa diakses akun service) dilewati dan dicoba lagi pada jadwal berikutnya, sehingga baris DB tidak terhapus tanpa file-nya (<code>S/AttachmentService.php:105-126</code>).</p>
+
+<h2>13. Matriks hak akses</h2>
+<p>Sumber: middleware di <code>routes/web.php</code>, Gate di <code>AppServiceProvider.php:228,235</code>, <code>app/Policies/ItemPolicy.php</code>.</p>
+<table><tr><th>Menu / aksi</th><th>Route</th><th>Admin</th><th>Staff</th><th>Manager</th></tr>
+<tr><td>Dashboard, Calendar</td><td><code>/</code>, <code>/calendar</code></td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Lihat Items &amp; detail</td><td><code>items.index/show</code></td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Tambah/ubah/hapus item, In Progress, Stop, Aktifkan kembali</td><td><code>can:create/update/delete</code> (:45-54)</td><td class="y">Ya</td><td class="y">Ya</td><td class="n">Tidak</td></tr>
+<tr><td>Bayar &amp; Perpanjang</td><td><code>can:manage-items</code> (:56-59)</td><td class="y">Ya</td><td class="y">Ya</td><td class="n">Tidak</td></tr>
+<tr><td>Lihat Pembayaran</td><td><code>payments.index</code> (:60)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Ubah/hapus pembayaran</td><td><code>can:admin</code> (:61)</td><td class="y">Ya</td><td class="n">Tidak</td><td class="n">Tidak</td></tr>
+<tr><td>Bukti bayar: tambah, lihat, unduh, hapus, pulihkan</td><td>tanpa <code>can:</code> (:64-68)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Export Excel Items &amp; Pembayaran</td><td>(:43-44)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Log Reminder</td><td><code>reminders.index</code> (:70)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Kirim ulang reminder Failed</td><td><code>can:admin</code> (:71)</td><td class="y">Ya</td><td class="n">Tidak</td><td class="n">Tidak</td></tr>
+<tr><td>Master Data: Kategori, Vendor, Departemen (CRUD)</td><td>tanpa <code>can:</code> (:84-88)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya ⚠</td></tr>
+<tr><td>Settings Umum &amp; User</td><td><code>can:admin</code> (:73-82)</td><td class="y">Ya</td><td class="n">Tidak</td><td class="n">Tidak</td></tr>
+<tr><td>Panduan role sendiri (web &amp; PDF)</td><td><code>manual.show/pdf</code> (:33-34)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr>
+<tr><td>Panduan role lain, edit Panduan</td><td><code>can:admin</code> (:35-40), <code>ManualController.php:116</code></td><td class="y">Ya</td><td class="n">Tidak</td><td class="n">Tidak</td></tr>
+<tr><td>Profil sendiri</td><td><code>profile.*</code> (:29-30)</td><td class="y">Ya</td><td class="y">Ya</td><td class="y">Ya</td></tr></table>
+<p>⚠ PRD menulis Manager hanya melihat item, dashboard, laporan, dan export (<code>plan/prd.md:61</code>), tetapi Master Data terbuka untuk semua role. Tercatat sebagai risiko R7 di <code>plan/dokumentasi/10-keamanan.md</code>.</p>
+
+<h2>14. Matriks notifikasi</h2>
+<pre class="mermaid">
+sequenceDiagram
+    participant TS as cron (schedule:run)
+    participant APP as reminders:check
+    participant DB as SQL Server (jobs, reminder_logs)
+    participant WK as queue:work (itrem-queue)
+    participant WA as wwebjs-api
+    participant G as Grup WA tim IT
+    participant SMTP as SMTP
+    participant A as WHATSAPP_ALERT_EMAILS
+    TS-&gt;&gt;APP: schedule:run (jam Settings, default 09:00 WIB)
+    APP-&gt;&gt;DB: log Queued + job (queue whatsapp)
+    WK-&gt;&gt;DB: ambil job
+    WK-&gt;&gt;WA: POST /client/sendMessage/{session} (chatId = WHATSAPP_GROUP_ID)
+    WA-&gt;&gt;G: "REMINDER ITREM — H-n" / "OVERDUE ITREM — ..."
+    WA--&gt;&gt;WK: success + message id
+    WK-&gt;&gt;DB: log Sent
+    TS-&gt;&gt;WA: whatsapp:health tiap 5 menit (GET /session/status)
+    WA--&gt;&gt;TS: bukan CONNECTED
+    TS-&gt;&gt;DB: job email (queue default)
+    WK-&gt;&gt;SMTP: WhatsAppDownMail
+    SMTP-&gt;&gt;A: "ITREM: Service WhatsApp tidak berjalan" (ulang tiap 6 jam)
+</pre>
+<table><tr><th>Event</th><th>Kapan</th><th>Kanal</th><th>Penerima</th><th>Isi</th></tr>
+<tr><td>Reminder terjadwal</td><td>Tanggal expired − H-n, pada jam cek</td><td>WhatsApp</td><td>1 grup (<code>WHATSAPP_GROUP_ID</code>)</td><td><code>*REMINDER ITREM* — H-n</code>, nama item, kategori, vendor (bila ada), expired + sisa hari, PIC, status, bayar terakhir (bila ada), link Detail</td></tr>
+<tr><td>Overdue</td><td>Hari expired, lalu tiap <code>overdue_interval_days</code> sampai Bayar/Stop/hapus</td><td>WhatsApp</td><td>grup yang sama</td><td><code>*OVERDUE ITREM* — hari ini / lewat n hari</code> + baris yang sama</td></tr>
+<tr><td>WhatsApp terputus</td><td>Cek tiap 5 menit; email saat putus, ulang tiap 6 jam</td><td>Email (antrean <code>default</code>)</td><td><code>WHATSAPP_ALERT_EMAILS</code></td><td>"ITREM: Service WhatsApp tidak berjalan", jumlah antrean, langkah pemulihan</td></tr>
+<tr><td>Pesan uji / email uji</td><td>Admin menekan tombol</td><td>WhatsApp / Email</td><td>grup / alamat peringatan</td><td>Teks uji dengan tanggal-jam</td></tr>
+<tr><td>Log Queued/Failed</td><td>Setiap halaman dibuka</td><td>In-app (lonceng)</td><td>semua role</td><td>Jumlah antrean dan gagal</td></tr></table>
+<p>Tidak ada pesan personal ke nomor PIC; nama PIC hanya disebut di isi pesan grup. Pesan tidak memuat nominal uang. Link "Detail:" dibuat dari <code>route('items.show')</code> berbasis <code>APP_URL</code> (<code>S/ReminderMessageService.php:34</code>; server dev <code>http://172.16.10.39:9119</code>), bisa diklik bila HP di jaringan kantor; setelah login user diarahkan ke detail item (<code>redirect()-&gt;intended</code>, <code>C/AuthController.php:47</code>). Di server dev <code>WHATSAPP_*</code> di <code>.env</code> masih kosong, jadi belum ada pesan ke grup.</p>
+
+<h2>15. Penjadwal &amp; deployment</h2>
+<table><tr><th>Jadwal</th><th>Perintah</th><th>Fungsi</th><th>File</th></tr>
+<tr><td>Tiap 1 menit — cron <code>/etc/cron.d/itrem-scheduler</code>, user <code>www-data</code></td><td><code>cd /var/www/itremainder/current &amp;&amp; php8.3 artisan schedule:run</code>, log <code>shared/storage/logs/scheduler.log</code></td><td>Pemicu jadwal Laravel</td><td><code>14-deploy-production.md</code> D2</td></tr>
+<tr><td>Jam Settings (default 09:00 WIB), <code>withoutOverlapping</code>, <code>onOneServer</code></td><td><code>reminders:check</code></td><td>BP-03</td><td><code>routes/console.php:25-29</code></td></tr>
+<tr><td>Tiap 5 menit</td><td><code>whatsapp:health</code></td><td>BP-07</td><td><code>routes/console.php:36</code></td></tr>
+<tr><td>Harian 00:00</td><td><code>attachments:purge</code></td><td>BP-08</td><td><code>routes/console.php:43</code></td></tr>
+<tr><td>Terus — systemd <code>itrem-queue</code>, user <code>www-data</code> (<b>rencana, belum dipasang di server dev</b>)</td><td><code>php8.3 artisan queue:work --queue=whatsapp,default --sleep=3 --max-time=3600</code></td><td>BP-04 + email</td><td><code>14-deploy-production.md</code> D3, <code>plan/deploy-jenkins.md</code> §3</td></tr></table>
+<p>Selama worker belum dipasang, job reminder dan email tetap menumpuk di tabel <code>jobs</code> dan baru terkirim setelah worker berjalan. <code>queue:restart</code> di setiap deploy membuat worker keluar, lalu systemd menyalakannya lagi dengan kode baru.</p>
+<div class="box red"><span class="tag t-s">SEDANG</span> Server dev dan PC developer sama-sama memakai <code>db_itrem_dev</code>. Hanya <code>reminders:check</code> yang <code>onOneServer</code>; <code>whatsapp:health</code>, <code>attachments:purge</code>, dan worker bisa berjalan dobel bila scheduler/worker aktif di dua tempat. Aktifkan hanya di satu tempat.</div>
+<h3>Server &amp; struktur folder</h3>
+<table><tr><th>Server</th><th>Peran</th><th>Catatan</th></tr>
+<tr><td><code>svr-cicd</code> 172.16.10.54 (Ubuntu 22.04)</td><td>Jenkins: build, tes, paket</td><td>PHP 8.3 CLI, Composer, Node; kunci SSH ke server app</td></tr>
+<tr><td><code>svr-ctc-dev</code> 172.16.10.39 (Ubuntu 22.04)</td><td>Server app dev</td><td>Nginx port 9119 (root <code>current/public</code>), PHP-FPM 8.3 berdampingan dengan 8.1; ODBC 17 + <code>sqlsrv</code>/<code>pdo_sqlsrv</code>. Menunggu reboot kernel (keputusan admin).</td></tr>
+<tr><td>172.16.11.72:1433</td><td>SQL Server 2016</td><td>DB dev <code>db_itrem_dev</code></td></tr>
+<tr><td>172.16.10.24</td><td>Server file</td><td>Share <code>SYSTEM</code>, di-mount CIFS ke <code>/mnt/SYSTEM</code> (akun layanan, uid <code>jenkins-itremainder</code>, gid <code>www-data</code>)</td></tr>
+<tr><td>Produksi</td><td>Server app + DB</td><td><b>Belum ditentukan</b></td></tr></table>
+<pre style="font-family:Consolas,monospace;font-size:9pt;background:#f3f4f6;padding:6px 10px;border-radius:6px">/var/www/itremainder/
+├── current -&gt; releases/itrem-N      # root web: current/public
+├── releases/itrem-N/                # isi paket; .env &amp; storage = symlink ke shared
+└── shared/
+    ├── .env                         # dibuat manual, tidak pernah lewat Jenkins/git
+    └── storage/                     # app, framework, logs (scheduler.log)</pre>
+<h3>Koneksi antar server</h3>
+<table><tr><th>Dari</th><th>Ke</th><th>Protokol</th><th>Catatan</th></tr>
+<tr><td>Server app</td><td>SQL Server</td><td>TDS, TCP 1433</td><td><code>DB_CONNECTION=sqlsrv</code>, ODBC Driver 17</td></tr>
+<tr><td>Server app</td><td>Server file (bukti bayar)</td><td>SMB/CIFS, TCP 445</td><td>Mount <code>/mnt/SYSTEM</code>; <code>INVOICE_SHARE_PATH=/mnt/SYSTEM</code>. Jangan salin path UNC dari <code>.env</code> PC.</td></tr>
+<tr><td>Server app</td><td>wwebjs-api</td><td>HTTP</td><td><code>WHATSAPP_API_URL</code>, <code>WHATSAPP_SESSION_ID</code>, <code>WHATSAPP_API_KEY</code> (di server dev masih kosong)</td></tr>
+<tr><td>Server app</td><td>Bausec</td><td>HTTPS</td><td><code>BAUSEC_VERIFY_SSL=true</code>; CA internal harus dipercaya server</td></tr>
+<tr><td>Server app</td><td>SMTP</td><td>SMTP (mis. 587)</td><td><code>MAIL_*</code></td></tr>
+<tr><td>Jenkins</td><td>Server app</td><td>SSH/SCP</td><td>user deploy <code>jenkins-itremainder</code>; sudo hanya <code>systemctl reload php8.3-fpm</code></td></tr>
+<tr><td>Browser / HP user</td><td>Server app</td><td>HTTP</td><td><code>APP_URL</code> (dev <code>http://172.16.10.39:9119</code>); bila HTTPS isi <code>SESSION_SECURE_COOKIE=true</code></td></tr></table>
+<h3>Deploy (Jenkins pipeline)</h3>
+<pre class="mermaid">
+flowchart TD
+    A[Checkout&lt;br/&gt;itbaracoal/itrem main] --&gt; B[composer install&lt;br/&gt;npm ci]
+    B --&gt; C[php8.3 artisan test&lt;br/&gt;187 tes, SQLite memory&lt;br/&gt;npm run typecheck]
+    C --&gt; D[npm run build&lt;br/&gt;composer --no-dev&lt;br/&gt;tar /tmp/itrem-N.tar.gz]
+    D --&gt; E[scp ke svr-ctc-dev]
+    E --&gt; F[Ekstrak releases/itrem-N&lt;br/&gt;link shared .env dan storage]
+    F --&gt; G[migrate --force&lt;br/&gt;optimize]
+    G --&gt; H[symlink current pindah&lt;br/&gt;reload php8.3-fpm&lt;br/&gt;queue:restart]
+    H --&gt; I{GET /up = 200?}
+    I -- Ya --&gt; J[Simpan 5 release terakhir]
+    I -- Tidak --&gt; K[Rollback otomatis&lt;br/&gt;ke release sebelumnya]
+</pre>
+<ol>
+<li><b>Checkout</b> <code>git@github.com:itbaracoal/itrem.git</code> branch <code>main</code> (<code>plan/deploy-jenkins.md:88-95</code>).</li>
+<li><b>Install</b> <code>composer install</code> + <code>npm ci</code>; <b>Test</b> <code>php8.3 artisan test</code> (187 tes, <code>phpunit.xml</code> memakai SQLite <code>:memory:</code>, tidak menyentuh SQL Server) + <code>npm run typecheck</code> (<code>:97-119</code>).</li>
+<li><b>Build &amp; Package</b> <code>npm run build</code>, lalu <code>composer install --no-dev</code>, tar ke <code>/tmp/itrem-N.tar.gz</code> (tanpa <code>.git</code>, <code>node_modules</code>, <code>tests</code>, <code>storage</code>, <code>plan</code>), <code>scp</code> ke server (<code>:121-148</code>).</li>
+<li><b>Prepare</b> ekstrak ke <code>releases/itrem-N</code>, link <code>.env</code> dan <code>storage</code> dari <code>shared/</code>, <code>php8.3 artisan migrate --force</code>, <code>optimize</code> (<code>:150-172</code>).</li>
+<li><b>Activate</b> pindah symlink <code>current</code>, <code>sudo systemctl reload php8.3-fpm</code>, <code>queue:restart</code> (<code>:174-190</code>).</li>
+<li><b>Health check</b> <code>/up</code> harus HTTP 200 (5 percobaan); <b>Cleanup</b> simpan 5 release (<code>:192-226</code>).</li>
+<li><b>Rollback otomatis</b> bila gagal setelah <code>current</code> pindah (<code>:229-244</code>). Rollback tidak membatalkan migration; backup DB SQL Server sebelum deploy yang berisi migration.</li>
+</ol>
+<p>Setiap mengubah <code>shared/.env</code>, jalankan <code>php8.3 artisan optimize</code> (config di-cache). SQL Server 2016 di bawah versi resmi Laravel 12 (2017+): <code>migrate</code> berjalan, tetapi <code>db:show</code>/<code>db:table</code> gagal (<code>plan/deploy-jenkins.md</code> §5).</p>
+
+<h2>16. Temuan penting</h2>
+<table><tr><th>Level</th><th>Temuan</th><th>Lokasi</th><th>Langkah cepat</th></tr>
+<tr><td><span class="tag t-t">TINGGI</span></td><td>Format respons Bausec ditebak (field <code>nik/username/name/full_name/email</code>, HTTP 4xx = password salah). Salah petakan = NIK/nama user keliru atau login gagal.</td><td><code>S/Auth/BausecAuthService.php:43,56-63</code></td><td>Minta contoh respons asli, sesuaikan, tambah tes</td></tr>
+<tr><td><span class="tag t-s">SEDANG</span></td><td>DB dev <code>db_itrem_dev</code> dipakai bersama server dev dan PC developer. Hanya <code>reminders:check</code> yang <code>onOneServer</code>; <code>whatsapp:health</code>, <code>attachments:purge</code>, dan worker bisa berjalan dobel (cek/email dobel, job diambil dua worker).</td><td><code>routes/console.php:29,36,43</code></td><td>Scheduler &amp; worker hanya di satu tempat; DB terpisah untuk PC</td></tr>
+<tr><td><span class="tag t-s">SEDANG</span></td><td><code>composer.json</code> menulis <code>php ^8.2</code>, tetapi <code>maatwebsite/excel</code> 4.0.7 di <code>composer.lock</code> butuh <code>^8.3</code>; PHP 8.2 gagal install. Server dan Jenkins sudah PHP 8.3.</td><td><code>composer.json:9</code></td><td>Ubah ke <code>^8.3</code></td></tr>
+<tr><td><span class="tag t-s">SEDANG</span></td><td>Master Data bisa diubah semua role, termasuk Manager; belum ada audit trail.</td><td><code>routes/web.php:84-88</code></td><td>Tambah <code>can:manage-items</code> bila sesuai keputusan</td></tr>
+<tr><td><span class="tag t-s">SEDANG</span></td><td>Pengiriman WA: worker tanpa <code>--queue=whatsapp,default</code> tidak pernah mengirim (worker di server dev belum dipasang); API WA lewat HTTP; Kirim ulang setelah timeout bisa dobel.</td><td><code>J/SendWhatsAppReminder.php:21</code>, <code>S/ReminderLogService.php:52-55</code>, <code>config/itrem.php:11</code></td><td>Pakai perintah worker di §15; HTTPS/jaringan tertutup ke wwebjs-api; cek grup sebelum Kirim ulang</td></tr>
+<tr><td><span class="tag t-r">RENDAH</span></td><td><code>.env.example</code> masih default <code>DB_CONNECTION=sqlite</code> dengan contoh MySQL, belum ada contoh <code>sqlsrv</code> dan <code>INVOICE_SHARE_PATH</code> mount Linux.</td><td><code>.env.example:24-29,83</code></td><td>Tambah contoh <code>sqlsrv</code> &amp; <code>/mnt/SYSTEM</code></td></tr>
+<tr><td><span class="tag t-r">RENDAH</span></td><td>Kontras teks badge di bawah 4.5:1: warning 3.1, danger 3.8, info 4.46.</td><td><code>resources/css/app.css:28-31</code></td><td>Gelapkan warna <code>*-fg</code></td></tr>
+<tr><td><span class="tag t-r">RENDAH</span></td><td>Bukti bayar (dokumen keuangan) bisa dilihat dan dihapus semua role (keputusan M11). URL default Bausec internal tertanam di config (bukan rahasia).</td><td><code>routes/web.php:64-68</code>, <code>config/itrem.php:26</code></td><td>Tinjau ulang bila perlu pembatasan</td></tr>
+<tr><td><span class="tag t-r">RENDAH</span></td><td>Header keamanan HTTP (CSP, HSTS) belum diatur di aplikasi.</td><td><code>bootstrap/app.php</code></td><td>Atur di Nginx</td></tr></table>
+<p><b>Langkah cepat tanpa biaya lisensi (hanya jam kerja programmer):</b> minta contoh respons Bausec; jalankan scheduler/worker hanya di satu tempat untuk <code>db_itrem_dev</code>; ubah <code>composer.json</code> ke <code>^8.3</code>; batasi Master Data bila diputuskan; perbarui <code>.env.example</code>; gelapkan warna teks badge.</p>
+
+<h2>17. Hal yang perlu dikonfirmasi</h2>
+<div class="box q"><ul>
+<li>? Server dan database produksi: hostname/IP, port Nginx, nama DB (masih placeholder di <code>14-deploy-production.md</code> §3C), serta <code>APP_URL</code> produksi.</li>
+<li>? Kapan queue worker <code>itrem-queue</code> (systemd) dipasang di server dev, dan apakah scheduler/worker di PC dimatikan karena memakai DB yang sama.</li>
+<li>? Isi <code>WHATSAPP_*</code> di <code>.env</code> server (URL wwebjs-api, session, grup tujuan) agar server mulai mengirim ke grup.</li>
+<li>? Contoh respons Bausec asli (nama field user, kode HTTP password salah) — fitur F8.</li>
+<li>? Apakah Manager memang boleh mengubah Master Data (PRD vs route).</li>
+<li>? Jadwal reboot kernel <code>svr-ctc-dev</code> (keputusan admin).</li>
+<li>? Kebijakan retensi log (NIK dan IP tercatat di log login).</li>
+</ul></div>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: "neutral", flowchart: { useMaxWidth: true }, sequence: { useMaxWidth: true } });</script>
+</body></html>

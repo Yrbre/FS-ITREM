@@ -1,0 +1,912 @@
+PANDUAN CI/CD JENKINS + GITHUB + SSH + NGINX + PHP-FPM
+Implementasi aplikasi itremainder pada server development
+
+====================================================================== 
+1. TUJUAN 
+======================================================================
+
+1.  Peran GitHub sebagai tempat penyimpanan source code.
+2.  Peran Jenkins sebagai automation server.
+3.  Mengapa diperlukan dua pasang SSH key dengan fungsi berbeda.
+4.  Cara Jenkins mengambil source code dari GitHub.
+5.  Cara Jenkins mengirim source code ke server development.
+6.  Cara deployment menggunakan direktori release dan symbolic link.
+7.  Cara Jenkins melakukan reload PHP-FPM dan health check.
+8.  Cara membersihkan release lama agar storage tidak terus membesar.
+
+PENTING: Implementasi yang kita bangun saat ini adalah pipeline untuk
+aplikasi PHP sederhana yang menggunakan index.php. Ini merupakan fondasi
+CI/CD, belum merupakan pipeline Laravel lengkap.
+
+======================================================================
+2. GAMBARAN ARSITEKTUR
+======================================================================
+
+Developer 
+1. Push perubahan source code v GitHub Repository:
+Yrbre/JenkinsToGithubTesting Branch: main 
+2. Jenkins memeriksa
+perubahan (Poll SCM) v Jenkins Server IP: 172.16.10.54 Port: 8080
+3. Checkout source menggunakan SSH key GitHub 
+4. Validasi sintaks PHP |
+5. Kirim file melalui SCP menggunakan SSH key deployment v Development
+Web Server Hostname: svr-ctc-dev IP: 172.16.10.39 Port aplikasi: 9119 
+|+–> Nginx | | | v | /var/www/itremainder/current/public | | | v |
+PHP-FPM 8.1 | +–> Direktori release: /var/www/itremainder/releases/
+
+Alur ringkas:
+
+Developer -> GitHub -> Jenkins -> SSH/SCP -> Server Development | +->
+Deploy release baru +-> Pindahkan symlink current +-> Reload PHP-FPM +->
+HTTP health check +-> Cleanup release lama
+
+======================================================================
+3. INVENTARIS SERVER DAN KOMPONEN
+======================================================================
+
+A. Jenkins Server Host/IP : 172.16.10.54 Port : 8080 OS : Ubuntu 22.04
+pada Proxmox LXC Jenkins : 2.568.3 User service : jenkins Workspace :
+/var/lib/jenkins/workspace/itremainder-ci-dev
+
+B. GitHub Repository : git@github.com:Yrbre/JenkinsToGithubTesting.git
+Branch : main Credential ID : github-itremainder
+
+C. Development Web Server Hostname : svr-ctc-dev IP : 172.16.10.39 OS :
+Ubuntu 22.04 Web server : Nginx PHP : PHP-FPM 8.1 URL aplikasi :
+http://172.16.10.39:9119/
+
+D. User deployment pada server target Username : jenkins-itremainder
+
+E. Direktori aplikasi /var/www/itremainder/
+
+======================================================================
+4. MEMAHAMI DUA SSH KEY
+======================================================================
+
+Kita menggunakan DUA pasang SSH key. Jangan tertukar karena tujuan
+penggunaannya berbeda.
+
+KEY PERTAMA: JENKINS KE GITHUB
+
+Tujuan: Mengizinkan Jenkins membaca repository private di GitHub.
+
+Lokasi di Jenkins: Private key: /var/lib/jenkins/.ssh/github_itremainder
+
+Public key: /var/lib/jenkins/.ssh/github_itremainder.pub
+
+Di GitHub: Public key didaftarkan pada: Repository -> Settings -> Deploy
+keys
+
+Deploy key diberi akses read-only karena Jenkins hanya perlu mengambil
+source code dari repository.
+
+Di Jenkins: Private key dimasukkan sebagai credential dengan: Kind : SSH
+Username with private key Username : git ID : github-itremainder
+
+KEY KEDUA: JENKINS KE SERVER DEVELOPMENT
+
+Tujuan: Mengizinkan Jenkins login SSH ke server development dan mengirim
+file menggunakan SCP.
+
+Lokasi private key di Jenkins: /var/lib/jenkins/.ssh/itremainder_ed25519
+
+Remote user: jenkins-itremainder
+
+Remote server: 172.16.10.39
+
+Public key dipasang di server target pada:
+/home/jenkins-itremainder/.ssh/authorized_keys
+
+ATURAN KEAMANAN: - Private key tidak boleh dibagikan atau dimasukkan ke
+repository. - Private key GitHub tidak dipasang pada server
+development. - Private key deployment tidak perlu diunggah ke GitHub. -
+Yang dipasang pada sisi tujuan adalah public key (.pub). - Jangan
+mengirim isi private key kepada orang lain.
+
+======================================================================
+5. LANGKAH 1 - PERSIAPAN DIREKTORI SSH DI JENKINS
+======================================================================
+
+Jenkins berjalan menggunakan user Linux bernama jenkins. Karena itu,
+file SSH harus dapat dibaca oleh user tersebut.
+
+Jalankan pada Jenkins server:
+
+sudo -u jenkins -H mkdir -p /var/lib/jenkins/.ssh sudo chown -R
+jenkins:jenkins /var/lib/jenkins/.ssh sudo chmod 700
+/var/lib/jenkins/.ssh
+
+Periksa:
+
+sudo -u jenkins -H whoami sudo -u jenkins -H ls -ld
+/var/lib/jenkins/.ssh
+
+Penjelasan: - mkdir -p membuat direktori jika belum tersedia. - chown
+menetapkan kepemilikan kepada user dan group jenkins. - chmod 700
+membatasi akses direktori hanya untuk pemiliknya. - whoami memastikan
+perintah dijalankan sebagai user jenkins.
+
+Catatan: Direktori ini sudah digunakan dalam implementasi. Jangan
+menghapus key yang sudah aktif hanya untuk mengulang proses
+pembelajaran.
+
+======================================================================
+6. LANGKAH 2 - MEMBUAT SSH KEY JENKINS KE GITHUB
+======================================================================
+
+Jika key belum ada, buat key dengan perintah:
+
+sudo -u jenkins -H ssh-keygen -t ed25519
+-C “jenkins-github-itremainder”
+-f /var/lib/jenkins/.ssh/github_itremainder
+
+Atur permission:
+
+sudo chown jenkins:jenkins
+/var/lib/jenkins/.ssh/github_itremainder*
+
+sudo chmod 600
+/var/lib/jenkins/.ssh/github_itremainder
+
+sudo chmod 644
+/var/lib/jenkins/.ssh/github_itremainder.pub
+
+Penjelasan: - ssh-keygen membuat sepasang public key dan private key. -
+ed25519 adalah algoritma key yang digunakan. - File tanpa ekstensi .pub
+adalah private key. - File dengan ekstensi .pub adalah public key. -
+chmod 600 membatasi akses private key.
+
+Tampilkan HANYA public key:
+
+sudo -u jenkins -H cat
+/var/lib/jenkins/.ssh/github_itremainder.pub
+
+Salin output public key tersebut.
+
+======================================================================
+7. LANGKAH 3 - MENDAFTARKAN PUBLIC KEY DI GITHUB
+======================================================================
+
+Buka GitHub dan masuk ke repository:
+
+Yrbre/JenkinsToGithubTesting
+
+Kemudian:
+
+1.  Buka Settings.
+2.  Pilih Deploy keys.
+3.  Klik Add deploy key.
+4.  Isi judul, misalnya Jenkins CI itremainder.
+5.  Paste isi public key dari file github_itremainder.pub.
+6.  Jangan mengaktifkan write access jika Jenkins hanya perlu membaca
+    repository.
+7.  Simpan Deploy Key.
+
+Mengapa menggunakan Deploy Key? Deploy Key memberikan akses SSH ke
+repository tertentu. Ini lebih terbatas dibandingkan menggunakan
+personal account token dengan hak akses yang terlalu luas.
+
+======================================================================
+8. LANGKAH 4 - MENGUJI AKSES JENKINS KE GITHUB
+======================================================================
+
+Periksa apakah Jenkins dapat membaca daftar commit dan branch
+repository:
+
+sudo -u jenkins git ls-remote
+git@github.com:Yrbre/JenkinsToGithubTesting.git
+
+Jika berhasil, output akan berisi commit hash dan referensi branch,
+misalnya refs/heads/main.
+
+Dalam proses implementasi, autentikasi SSH GitHub juga pernah
+menghasilkan pesan:
+
+Hi Yrbre/JenkinsToGithubTesting! You’ve successfully authenticated, but
+GitHub does not provide shell access.
+
+Pesan tersebut menunjukkan autentikasi SSH ke GitHub berhasil. GitHub
+memang tidak menyediakan shell interaktif melalui koneksi ini.
+
+======================================================================
+9. LANGKAH 5 - MEMBUAT CREDENTIAL DI JENKINS
+======================================================================
+
+Jenkins perlu menyimpan private key GitHub agar Pipeline dapat
+menggunakannya ketika melakukan checkout.
+
+Di Jenkins:
+
+1.  Buka Manage Jenkins.
+2.  Buka Credentials.
+3.  Pilih domain credential yang digunakan job.
+4.  Klik Add Credentials.
+5.  Pilih Kind: SSH Username with private key. ( SHH USERNAME WITH PRIVATE KEY)
+6.  Username: git.
+7.  Private Key: masukkan isi private key github_itremainder. Copy dari begin sampai end
+8.  ID: github-itremainder.
+9.  Simpan.
+
+Ingat: Yang dimasukkan ke Jenkins Credential adalah private key. Yang
+dimasukkan ke GitHub Deploy Keys adalah public key.
+
+Pipeline memanggil credential tersebut dengan:
+
+credentialsId: ‘github-itremainder’
+
+======================================================================
+10. LANGKAH 6 - MEMBUAT SSH KEY JENKINS KE SERVER DEVELOPMENT
+======================================================================
+
+Key ini berbeda dari key GitHub. Fungsinya untuk koneksi dari Jenkins ke
+server 172.16.10.39.
+
+Jika key belum tersedia, jalankan pada Jenkins server:
+
+sudo -u jenkins -H ssh-keygen -t ed25519
+-C “jenkins-to-svr-ctc-dev-itremainder”
+-f /var/lib/jenkins/.ssh/itremainder_ed25519
+
+Atur permission:
+
+sudo chown jenkins:jenkins
+/var/lib/jenkins/.ssh/itremainder_ed25519*
+
+sudo chmod 600
+/var/lib/jenkins/.ssh/itremainder_ed25519
+
+sudo chmod 644
+/var/lib/jenkins/.ssh/itremainder_ed25519.pub
+
+Public key deployment:
+
+sudo -u jenkins -H cat
+/var/lib/jenkins/.ssh/itremainder_ed25519.pub
+
+Salin isi public key tersebut. Jangan salin private key.
+
+======================================================================
+11. LANGKAH 7 - MENYIAPKAN USER DI SERVER DEVELOPMENT
+======================================================================
+
+Login SSH ke Server target adalah 172.16.10.39.
+
+User khusus deployment:
+
+jenkins-itremainder
+
+Jika user belum tersedia, buat dengan:
+
+sudo adduser –disabled-password –gecos “” jenkins-itremainder
+
+Siapkan direktori SSH:
+
+sudo install -d -m 700
+-o jenkins-itremainder
+-g jenkins-itremainder
+/home/jenkins-itremainder/.ssh
+
+Pasang public key deployment ke authorized_keys.
+
+Contoh jika public key sudah dipindahkan secara aman ke file sementara
+di server target, misalnya /tmp/itremainder_ed25519.pub:
+
+sudo sh -c ‘cat /tmp/itremainder_ed25519.pub >>
+/home/jenkins-itremainder/.ssh/authorized_keys’
+atau bisa copy paste
+
+Atur permission:
+
+sudo chown jenkins-itremainder:jenkins-itremainder
+/home/jenkins-itremainder/.ssh/authorized_keys
+
+sudo chmod 600
+/home/jenkins-itremainder/.ssh/authorized_keys
+
+Penjelasan: - authorized_keys berisi public key yang diizinkan login. -
+User jenkins-itremainder dapat login jika private key pasangannya
+digunakan dari Jenkins. - Private key tetap disimpan di Jenkins.
+
+Jika user dan authorized_keys sudah ada, jangan membuat duplikasi atau
+menimpa file tanpa memeriksa isinya.
+
+======================================================================
+12. LANGKAH 8 - MENGUJI SSH DARI JENKINS KE TARGET
+======================================================================
+
+Jalankan dari Jenkins server:
+
+sudo -u jenkins ssh
+-i /var/lib/jenkins/.ssh/itremainder_ed25519 (nama file yang dibuat di server tujuan)
+-o IdentitiesOnly=yes
+jenkins-itremainder(Username dibuat diserver tujuan)@172.16.10.39
+‘hostname && id’
+
+Jika berhasil: - hostname menampilkan nama server target. - id
+menampilkan user jenkins-itremainder.
+
+Opsi IdentitiesOnly=yes memastikan SSH menggunakan identity/key yang
+ditentukan, bukan mencoba key lain dari SSH agent.
+
+Pastikan host key server target telah diverifikasi dan disimpan dalam
+known_hosts milik user jenkins. Hindari menonaktifkan verifikasi host
+secara permanen.
+
+======================================================================
+13. LANGKAH 9 - MENYIAPKAN STRUKTUR DIREKTORI APLIKASI
+======================================================================
+
+Pada server target, aplikasi ditempatkan di:
+
+/var/www/itremainder
+
+Struktur yang digunakan:
+
+/var/www/itremainder/ | +– current -> releases/hello-test- | +–
+releases/ | | | +– hello-test-1/ | +– hello-test-2/ | +– hello-test-3/ |
++– … | +– shared/
+
+Penjelasan:
+
+-   releases: Menyimpan setiap hasil deployment sebagai direktori
+    terpisah.
+-   current: Symbolic link yang menunjuk ke release aktif.
+-   shared: Disediakan untuk file yang perlu dipertahankan
+    antar-release, misalnya konfigurasi environment dan file tertentu
+    pada aplikasi Laravel di tahap pengembangan berikutnya.
+
+Contoh: current -> releases/hello-test-13
+
+Artinya website sedang menggunakan source code dari release
+hello-test-13.
+
+Keuntungan: Deployment baru tidak perlu menimpa file release yang sedang
+aktif. Jenkins menyiapkan release baru terlebih dahulu, lalu memindahkan
+symlink current ke release tersebut.
+
+======================================================================
+14. LANGKAH 10 - MEMPERBAIKI PERMISSION AGAR PHP-FPM DAPAT MEMBACA FILE
+======================================================================
+
+PHP-FPM berjalan sebagai user/group:
+
+www-data:www-data
+
+User deployment adalah:
+
+jenkins-itremainder
+
+Kita pernah menemukan error Nginx:
+
+Unable to open primary script:
+/var/www/itremainder/current/public/index.php (Permission denied)
+
+Penyebabnya adalah PHP-FPM tidak dapat melewati/membaca salah satu
+direktori atau file pada path deployment.
+
+Perbaikan yang digunakan pada direktori releases:
+
+sudo chgrp www-data /var/www/itremainder/releases sudo chmod 2750
+/var/www/itremainder/releases
+
+Penjelasan: - chgrp www-data mengubah group direktori menjadi
+www-data. - chmod 2750 memberikan permission read/execute kepada group
+dan mengaktifkan setgid pada direktori. - Setgid membuat direktori/file
+baru di bawah releases mewarisi group www-data.
+
+Permission yang pernah terlihat pada deployment berhasil:
+
+drwxr-s— jenkins-itremainder www-data releases drwxrwsr-x
+jenkins-itremainder www-data hello-test-10 drwxrwsr-x
+jenkins-itremainder www-data public -rw-r—– jenkins-itremainder www-data
+index.php
+
+Verifikasi:
+
+ls -ld /var/www/itremainder/releases
+
+namei -l /var/www/itremainder/current/public/index.php
+
+sudo -u www-data test -r
+/var/www/itremainder/current/public/index.php
+&& echo “Readable by www-data”
+
+Jangan mengubah permission secara membabi buta menjadi 777. Permission
+harus cukup untuk user deployment menulis dan PHP-FPM membaca.
+
+======================================================================
+15. LANGKAH 11 - KONFIGURASI NGINX
+======================================================================
+
+Virtual host aplikasi menggunakan konfigurasi berikut:
+
+server { listen 172.16.10.39:9119; server_name _;
+
+      root /var/www/itremainder/current/public;
+      index index.php index.html;
+
+      access_log /var/log/nginx/itremainder_access.log;
+      error_log /var/log/nginx/itremainder_error.log;
+
+      client_max_body_size 20M;
+
+      location / {
+          try_files $uri $uri/ /index.php?$query_string;
+      }
+
+      location ~ \.php$ {
+          include snippets/fastcgi-php.conf;
+          fastcgi_pass unix:/run/php/php8.1-fpm.sock;
+      }
+
+      location ~ /\.(?!well-known).* {
+          deny all;
+      }
+
+}
+
+Poin penting: - Nginx listen pada IP 172.16.10.39 port 9119. - Document
+root mengarah ke current/public. - File PHP diteruskan ke PHP-FPM
+melalui Unix socket. - File tersembunyi seperti .env diblokir oleh rule
+location terakhir.
+
+Setelah mengubah konfigurasi, uji:
+
+sudo nginx -t
+
+Perintah ini pernah berhasil pada konfigurasi yang kita buat.
+
+URL aplikasi:
+
+http://172.16.10.39:9119/
+
+======================================================================
+16. LANGKAH 12 - MEMBERIKAN IZIN RELOAD PHP-FPM MELALUI SUDOERS
+======================================================================
+
+Pipeline melakukan reload PHP-FPM setelah mengaktifkan release baru.
+
+Agar Jenkins dapat menjalankan reload tanpa meminta password, kita
+memberikan izin sudo yang sangat terbatas kepada user deployment.
+
+Di server target:
+
+sudo visudo -f /etc/sudoers.d/jenkins-itremainder
+
+Isi:
+
+jenkins-itremainder ALL=(root) NOPASSWD: /usr/bin/systemctl reload
+php8.1-fpm
+
+Validasi:
+
+sudo visudo -cf /etc/sudoers.d/jenkins-itremainder
+
+Periksa lokasi systemctl:
+
+command -v systemctl
+
+Periksa hak sudo user:
+
+sudo -l -U jenkins-itremainder
+
+PENTING: Path /usr/bin/systemctl pada aturan sudoers harus sesuai hasil
+command -v systemctl. Jika berbeda, sesuaikan aturan sudoers.
+
+Izin ini hanya untuk reload php8.1-fpm, bukan izin menjalankan semua
+command sebagai root.
+
+======================================================================
+17. LANGKAH 13 - MEMBUAT JENKINS PIPELINE
+======================================================================
+
+Di Jenkins:
+
+1.  Klik New Item.
+2.  Isi nama job, misalnya itremainder-ci-dev.
+3.  Pilih Pipeline.
+4.  Klik OK.
+5.  Atur bagian Pipeline sesuai cara penyimpanan Jenkinsfile.
+
+Jika Jenkinsfile disimpan di GitHub: - Definition: Pipeline script from
+SCM. - SCM: Git. - Repository URL:
+git@github.com:Yrbre/JenkinsToGithubTesting.git - Credentials:
+github-itremainder - Branch: main - Script Path: Jenkinsfile
+
+Aktifkan Build Trigger: Poll SCM
+
+Contoh schedule: H/2 * * * *
+
+Penjelasan Poll SCM: - Jenkins memeriksa repository secara berkala. -
+Jika ada perubahan source code, Jenkins menjalankan build. - Jika tidak
+ada perubahan, job tidak perlu menjalankan deployment baru.
+
+Poll SCM berbeda dari Build periodically. Build periodically menjalankan
+job berdasarkan jadwal meskipun tidak ada perubahan source.
+
+======================================================================
+18. LANGKAH 14 - MEMAHAMI JENKINSFILE
+======================================================================
+
+Berikut Jenkinsfile yang digunakan sebagai dasar pipeline. Script ini
+menggunakan enam tahap: checkout, verifikasi, deploy, reload PHP-FPM,
+health check, dan cleanup release lama.
+
+CATATAN: Bagian Cleanup mempertahankan maksimal 10 direktori release
+dengan nama hello-test-*. Uji dahulu pada lingkungan development sebelum
+menggunakan pola cleanup serupa untuk aplikasi lain.
+
+  -------------
+  JENKINSFILE
+  -------------
+
+pipeline { agent any
+
+      options {
+          disableConcurrentBuilds()
+      }
+
+      environment {
+          REMOTE = 'jenkins-itremainder@172.16.10.39'
+          SSH_KEY = '/var/lib/jenkins/.ssh/itremainder_ed25519'
+          BASE = '/var/www/itremainder'
+          APP_URL = 'http://172.16.10.39:9119/'
+      }
+
+      stages {
+          stage('Checkout GitHub') {
+              steps {
+                  git branch: 'main',
+                      credentialsId: 'github-itremainder',
+                      url: 'git@github.com:Yrbre/JenkinsToGithubTesting.git'
+              }
+          }
+
+          stage('Verify PHP Source') {
+              steps {
+                  sh '''
+                      set -eu
+                      git log -1 --oneline
+                      test -f index.php
+                      ls -l index.php
+                      php -l index.php
+                  '''
+              }
+          }
+
+          stage('Deploy to Development') {
+              steps {
+                  sh '''
+                      set -eu
+                      RELEASE="hello-test-${BUILD_NUMBER}"
+                      RELEASE_DIR="$BASE/releases/$RELEASE"
+
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "mkdir -p '$RELEASE_DIR/public'"
+
+                      scp -i "$SSH_KEY" -o IdentitiesOnly=yes \
+                        index.php "$REMOTE:$RELEASE_DIR/public/index.php"
+
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "chmod 640 '$RELEASE_DIR/public/index.php' &&
+                         php -l '$RELEASE_DIR/public/index.php' &&
+                         stat -c '%A %U:%G %n' '$RELEASE_DIR/public/index.php'"
+
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "cd '$BASE' &&
+                         ln -s 'releases/$RELEASE' 'current.new' &&
+                         mv -Tf 'current.new' 'current'"
+
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "readlink '$BASE/current' &&
+                         namei -l '$BASE/current/public/index.php'"
+                  '''
+              }
+          }
+
+          stage('Reload PHP-FPM') {
+              steps {
+                  sh '''
+                      set -eu
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "sudo -n /usr/bin/systemctl reload php8.1-fpm"
+
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" \
+                        "systemctl is-active php8.1-fpm"
+                  '''
+              }
+          }
+
+          stage('HTTP Health Check') {
+              steps {
+                  sh '''
+                      set -eu
+                      HTTP_CODE=$(curl -sS --connect-timeout 5 --max-time 20 \
+                        -o response.html -w "%{http_code}" "$APP_URL")
+
+                      echo "HTTP Status: $HTTP_CODE"
+
+                      if [ "$HTTP_CODE" != "200" ]; then
+                          cat response.html
+                          exit 1
+                      fi
+
+                      cat response.html
+                      echo "Deployment health check successful"
+                  '''
+              }
+          }
+
+          stage('Cleanup Old Releases') {
+              steps {
+                  sh '''
+                      set -eu
+                      ssh -i "$SSH_KEY" -o IdentitiesOnly=yes "$REMOTE" 'bash -s' <<'REMOTE_SCRIPT'
+
+set -eu cd /var/www/itremainder
+
+CURRENT_RELEASE=$(basename "$(readlink -f current)“) echo”Active
+release: $CURRENT_RELEASE”
+
+mapfile -t RELEASES < <( find releases -mindepth 1 -maxdepth 1 -type d
+-name ’hello-test-*’
+-printf ‘%T@ %p\n’ | sort -nr | cut -d’ ’ -f2- )
+
+if [ “${#RELEASES[@]}" -gt 10 ]; then
+      for ((i=10; i<${#RELEASES[@]}; i++)); do
+OLD_RELEASE=”${RELEASES[$i]}” OLD_NAME=$(basename "$OLD_RELEASE”)
+
+          if [ "$OLD_NAME" = "$CURRENT_RELEASE" ]; then
+              echo "Skip active release: $OLD_RELEASE"
+              continue
+          fi
+
+          echo "Removing old release: $OLD_RELEASE"
+          rm -rf -- "$OLD_RELEASE"
+      done
+
+fi
+
+echo “Remaining releases:” find releases -mindepth 1 -maxdepth 1 -type d
+-name ’hello-test-*’
+-printf ‘%f\n’ | sort -V REMOTE_SCRIPT ’’’ } } } }
+
+  -------------------------
+  PENJELASAN SETIAP STAGE
+  -------------------------
+
+A. Checkout GitHub Jenkins mengambil source code dari branch main
+menggunakan credential github-itremainder.
+
+B. Verify PHP Source Jenkins memeriksa: - Commit yang sedang diambil. -
+Apakah index.php tersedia. - Sintaks PHP menggunakan php -l.
+
+Jika sintaks PHP salah, pipeline berhenti sebelum deployment.
+
+C. Deploy to Development Jenkins membuat direktori release baru
+berdasarkan BUILD_NUMBER. Contoh: releases/hello-test-13/public/
+
+Jenkins mengirim index.php dengan SCP. Setelah itu, Jenkins mengatur
+permission dan memeriksa sintaks pada file di server target.
+
+Kemudian symlink current dipindahkan ke release baru:
+
+     ln -s 'releases/$RELEASE' 'current.new'
+     mv -Tf 'current.new' 'current'
+
+Penggantian symlink dilakukan secara atomik pada filesystem yang sama.
+Nginx tetap menggunakan path current/public.
+
+D. Reload PHP-FPM Jenkins menjalankan: sudo -n /usr/bin/systemctl reload
+php8.1-fpm
+
+Tujuannya me-refresh PHP-FPM setelah release berubah. Kita memasukkan
+tahap ini karena sebelumnya reload manual membuat tampilan aplikasi
+kembali mengikuti source terbaru.
+
+E. HTTP Health Check Jenkins mengakses URL aplikasi dan memeriksa HTTP
+status. Jika status bukan 200, stage dinyatakan gagal.
+
+Catatan: HTTP 200 hanya membuktikan endpoint merespons dengan status
+tersebut. Belum menjamin isi halaman sama dengan commit terbaru.
+Pemeriksaan isi response dapat ditambahkan kemudian.
+
+F. Cleanup Old Releases Pipeline menyimpan maksimal 10 direktori release
+hello-test-*. Release yang lebih lama dihapus untuk menghemat disk.
+
+Jangan menghapus release aktif. Periksa current sebelum dan sesudah
+cleanup.
+
+======================================================================
+19. LANGKAH 15 - MENJALANKAN DAN MENGUJI CI/CD
+======================================================================
+
+Uji pertama: 1. Buka job itremainder-ci-dev di Jenkins. 2. Klik Build
+Now. 3. Buka Console Output. 4. Pastikan stage berjalan berurutan. 5.
+Pastikan checkout berhasil. 6. Pastikan php -l menyatakan tidak ada
+syntax error. 7. Pastikan direktori release baru dibuat. 8. Pastikan
+file index.php terkirim. 9. Pastikan symlink current berubah. 10.
+Pastikan reload PHP-FPM berhasil. 11. Pastikan HTTP Health Check
+mendapatkan status 200. 12. Pastikan cleanup berjalan.
+
+Uji otomatis: 1. Ubah isi index.php di repository. 2. Commit dan push
+perubahan ke branch main. 3. Tunggu interval Poll SCM. 4. Jenkins
+mendeteksi perubahan. 5. Jenkins menjalankan pipeline. 6. Periksa
+Console Output dan halaman aplikasi.
+
+Contoh command untuk memeriksa release aktif pada server target:
+
+readlink /var/www/itremainder/current
+
+Contoh hasil: releases/hello-test-13
+
+Periksa isi source pada release aktif:
+
+cat /var/www/itremainder/current/public/index.php
+
+Uji HTTP dari Jenkins atau host yang dapat menjangkau server:
+
+curl -i http://172.16.10.39:9119/
+
+======================================================================
+20. COMMAND PENTING YANG TELAH DIGUNAKAN DALAM IMPLEMENTASI
+======================================================================
+
+Pemeriksaan akses repository GitHub:
+
+sudo -u jenkins git ls-remote
+git@github.com:Yrbre/JenkinsToGithubTesting.git
+
+Validasi sintaks PHP:
+
+php -l index.php
+
+Uji konfigurasi Nginx:
+
+sudo nginx -t
+
+Periksa release aktif:
+
+readlink /var/www/itremainder/current
+
+Periksa permission seluruh path:
+
+namei -l /var/www/itremainder/current/public/index.php
+
+Atur group dan setgid releases:
+
+sudo chgrp www-data /var/www/itremainder/releases sudo chmod 2750
+/var/www/itremainder/releases
+
+Reload PHP-FPM:
+
+sudo systemctl reload php8.1-fpm
+
+Periksa status PHP-FPM:
+
+systemctl is-active php8.1-fpm
+
+Uji HTTP:
+
+curl -i http://172.16.10.39:9119/
+
+Catatan bukti: Command di atas adalah command yang tercatat digunakan
+atau berhasil dalam rangkaian implementasi. Command pembuatan key,
+pemasangan authorized_keys, dan konfigurasi sudoers di bagian sebelumnya
+adalah panduan setup; lakukan verifikasi pada server sebelum menganggap
+seluruh konfigurasi tersebut sudah aktif.
+
+======================================================================
+21. TROUBLESHOOTING YANG PERNAH KITA TEMUI
+======================================================================
+
+A. GitHub tidak menerima SSH key Periksa: - Deploy Key pada
+repository. - Jenkins Credential ID. - Username credential harus git. -
+Private key yang digunakan cocok dengan public key di GitHub. -
+known_hosts.
+
+B. Jenkins tidak dapat SSH ke server target Periksa: - User
+jenkins-itremainder tersedia. - Public key ada di authorized_keys. -
+Permission .ssh adalah 700. - Permission authorized_keys adalah 600. -
+Owner file sesuai user deployment. - Private key path benar.
+
+C. Nginx menampilkan 403 atau Permission denied Kita pernah menemukan
+pesan: Unable to open primary script … (Permission denied)
+
+Periksa: - namei -l pada path current/public/index.php. - Group
+direktori releases adalah www-data. - Setgid aktif pada direktori
+releases. - Direktori dapat dilalui oleh www-data. - File dapat dibaca
+oleh www-data.
+
+D. Reload PHP-FPM gagal dari pipeline Periksa: - Aturan sudoers
+tersedia. - visudo -cf tidak melaporkan error. - Path systemctl
+sesuai. - sudo -l -U jenkins-itremainder menunjukkan izin yang benar.
+
+E. HTTP 502 Periksa: - systemctl is-active php8.1-fpm. - Socket
+/run/php/php8.1-fpm.sock. - Nginx error log. - PHP-FPM log.
+
+F. HTTP 200 tetapi isi halaman lama Bandingkan: - Isi file pada
+current/public/index.php. - Isi response HTTP. - Release yang ditunjuk
+symlink current. - Kondisi PHP-FPM dan OPcache.
+
+Dalam pengujian kita, reload PHP-FPM manual membuat tampilan mengikuti
+source terbaru. Hal ini belum membuktikan satu akar masalah tertentu
+secara mutlak.
+
+======================================================================
+22. HAL YANG BELUM TERMASUK DALAM PIPELINE INI
+======================================================================
+
+Pipeline ini merupakan fondasi awal. Beberapa fitur belum dibangun:
+
+1.  Belum ada automated unit/integration test.
+2.  Belum ada pemeriksaan isi response berdasarkan commit atau marker.
+3.  Belum ada automatic rollback jika health check gagal.
+4.  Belum ada proses Composer install untuk Laravel.
+5.  Belum ada pengelolaan .env dan shared storage Laravel.
+6.  Belum ada Artisan migration/cache/queue deployment.
+7.  Belum ada approval gate untuk production.
+8.  Belum ada pipeline terpisah untuk staging dan production.
+
+Untuk aplikasi Laravel, proses deployment harus dikembangkan lagi.
+Jangan langsung menggunakan pipeline PHP sederhana ini sebagai pipeline
+production Laravel tanpa penyesuaian.
+
+======================================================================
+23. SARAN CARA MENGAJARKAN KEPADA REKAN KERJA
+======================================================================
+
+Agar peserta memahami konsep, jangan langsung memperlihatkan seluruh
+Jenkinsfile. Jelaskan berdasarkan urutan berikut:
+
+Sesi 1 - Konsep - Apa itu CI dan CD? - Apa fungsi GitHub? - Apa fungsi
+Jenkins? - Apa fungsi SSH key? - Apa perbedaan private key dan public
+key?
+
+Sesi 2 - Koneksi - Tunjukkan dua jalur SSH: Jenkins ke GitHub dan
+Jenkins ke server. - Jelaskan mengapa dua key digunakan. - Tunjukkan
+Jenkins Credential. - Tunjukkan authorized_keys pada server target. -
+Lakukan pengujian koneksi.
+
+Sesi 3 - Infrastruktur - Tunjukkan struktur /var/www/itremainder. -
+Jelaskan releases dan current. - Jelaskan group www-data dan setgid. -
+Jelaskan Nginx dan PHP-FPM. - Jelaskan izin sudoers yang dibatasi.
+
+Sesi 4 - Pipeline - Baca Jenkinsfile dari atas ke bawah. - Jelaskan
+setiap stage. - Jalankan Build Now. - Buka Console Output dan amati
+hasil setiap stage.
+
+Sesi 5 - Praktik perubahan - Ubah teks pada index.php. - Commit dan push
+ke branch main. - Tunggu Poll SCM. - Amati Jenkins melakukan
+deployment. - Periksa halaman aplikasi dan release aktif.
+
+Sesi 6 - Diskusi - Apa yang terjadi jika sintaks PHP salah? - Apa yang
+terjadi jika SSH key tidak cocok? - Apa penyebab permission denied? -
+Apa fungsi current symlink? - Mengapa release lama dibatasi? - Apa
+perbedaan HTTP 200 dengan verifikasi konten yang benar?
+
+======================================================================
+24. RINGKASAN AKHIR
+======================================================================
+
+Yang sudah kita bangun:
+
+1.  Jenkins berjalan pada server terpisah.
+2.  Jenkins dapat mengambil source private dari GitHub.
+3.  Jenkins dapat login ke server development melalui SSH.
+4.  Source code dikirim menggunakan SCP.
+5.  Setiap deployment dibuat dalam direktori release baru.
+6.  Symlink current menunjuk ke release yang aktif.
+7.  Permission disiapkan agar PHP-FPM dapat membaca source.
+8.  PHP-FPM di-reload setelah deployment.
+9.  Jenkins melakukan HTTP health check.
+10. Release lama dibersihkan dengan batas retensi 10 release.
+
+Alur akhir:
+
+DEVELOPER | v GITHUB (main) | v JENKINS - POLL SCM | v CHECKOUT SOURCE |
+v VERIFY PHP | v SSH / SCP DEPLOY | v CREATE RELEASE | v SWITCH CURRENT
+SYMLINK | v RELOAD PHP-FPM | v HTTP HEALTH CHECK | v CLEANUP OLD
+RELEASES | v APPLICATION UPDATED
+
+Akhir dokumen.

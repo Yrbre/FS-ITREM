@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<title>ITREM · IT Reminder Management — Overview</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:2000px;height:1414px;background:#fff;overflow:hidden}
+body{font-family:"Inter","Segoe UI",Arial,sans-serif;color:#1f2937;font-size:15px;line-height:1.3;padding:18px 32px}
+code{font-family:"Cascadia Mono","Consolas",monospace;font-size:.9em}
+.hdr{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #1f2937;padding-bottom:10px}
+.hdr h1{font-size:40px;font-weight:800;color:#111827}.hdr h1 span{color:#1d6fd8}
+.hdr .sub{color:#4b5563;font-size:18px;margin-top:4px}
+.hdr .meta{text-align:right;font-size:15px;color:#4b5563;line-height:1.4}
+.legend{display:inline-flex;gap:18px;align-items:center;margin-top:3px}
+.legend i{display:inline-block;width:34px;border-top:3px solid #1f2937;vertical-align:middle;margin-right:6px;position:relative}
+.legend i.d{border-top-style:dashed}
+.top{display:grid;grid-template-columns:330px 375px 440px 1fr;gap:38px;margin-top:12px;position:relative}
+.colh{font-weight:800;font-size:16px;letter-spacing:1px;text-transform:uppercase;display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.num{width:26px;height:26px;border-radius:50%;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.box{border:2.5px solid;border-radius:14px;padding:9px 14px;margin-bottom:11px}
+.box h3{font-size:19px;font-weight:800}.box .s{color:#6b7280;font-size:14.5px;margin-bottom:4px}
+ul{list-style:none}li{position:relative;padding-left:14px;margin:2px 0}
+li:before{content:"";position:absolute;left:1px;top:8px;width:6px;height:6px;border-radius:50%;background:#6b7280}
+.y{border-color:#e0a91b;background:#fff9e8}.y h3{color:#8a5a00}.y.dash{border-style:dashed}
+.p{border-color:#8b5cf6;background:#f6f2ff}.p h3{color:#5b21b6}
+.bl{border-color:#2b7de0;background:#ebf4ff}.bl h3{color:#0f3d80}
+.g{border-color:#14a38b;background:#e6f7f3}.g h3{color:#0b5e50}
+.gr{border-color:#4b5563;background:#f5f6f8}.gr h3{color:#1f2937}
+.pill{display:inline-block;border:1.5px solid #c9971a;border-radius:20px;padding:0 8px;font-weight:700;font-size:13.5px;margin:2px 1px;background:#fff}
+.step{display:flex;gap:10px;margin:6px 0}
+.step .n{flex:0 0 24px;height:24px;border-radius:50%;background:#8b5cf6;color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.step b.t{color:#5b21b6;font-size:16px}
+.bp{font-family:"Cascadia Mono","Consolas",monospace;font-size:13px;color:#6b7280;font-weight:700}
+.warn{color:#b91c1c;font-weight:600;font-size:14px;margin-top:2px}
+.q{border:2px dashed #dc2626;border-radius:8px;padding:3px 8px;color:#9f1d1d;font-size:13.5px;margin-top:6px;background:#fff}
+.tag{display:inline-block;border-radius:5px;padding:0 6px;font-size:12px;font-weight:800;color:#fff}
+.t-k{background:#b91c1c}.t-t{background:#ea6a2a}.t-s{background:#c99a06}.t-r{background:#6b7280}
+.st{border-radius:6px;padding:1px 7px;font-weight:700;font-size:13px;border:1.5px solid;white-space:nowrap;display:inline-block}
+.st.ac{background:#dff5ee;border-color:#14a38b}.st.ds{background:#fff4d6;border-color:#e0a91b}.st.ov{background:#fdecec;border-color:#dc2626}
+.st.ip{background:#ebf4ff;border-color:#2b7de0}.st.sp{background:#f3f4f6;border-color:#9ca3af}
+/* timeline */
+.tl{position:relative;display:grid;grid-template-columns:repeat(8,1fr);margin:10px 0 2px}
+.tl:before{content:"";position:absolute;left:3%;right:3%;top:9px;border-top:3px solid #4b5563}
+.tl .m{position:relative;text-align:center;font-size:13.5px}
+.tl .m .d{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #4b5563;margin:0 auto 3px}
+.tl .m b{display:block;font-size:15px}
+.tl .m.x .d{background:#dc2626;border-color:#dc2626}.tl .m.x b{color:#b91c1c}
+.tl .m.o .d{background:#fdecec;border-color:#dc2626}
+.band{display:grid;grid-template-columns:1fr 5fr 3fr;gap:0;margin:2px 0 4px;font-size:13px;font-weight:700;text-align:center}
+.band div{padding:2px 0;border:1.5px solid}
+.band .a{background:#dff5ee;border-color:#14a38b;border-radius:6px 0 0 6px}
+.band .b{background:#fff4d6;border-color:#e0a91b}
+.band .c{background:#fdecec;border-color:#dc2626;border-radius:0 6px 6px 0}
+table.w{width:100%;border-collapse:collapse;font-size:14px;margin-top:4px}
+table.w th{text-align:left;font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:#4b5563;border-bottom:2px solid #4b5563;padding:2px 6px}
+table.w td{border-bottom:1px solid #d1d5db;padding:3px 6px;vertical-align:top}
+table.w td:first-child{font-weight:700;white-space:nowrap}
+pre.msg{font-family:"Cascadia Mono","Consolas",monospace;font-size:13px;line-height:1.28;background:#fff;border:1.5px solid #9ca3af;border-radius:8px;padding:6px 10px;margin-top:4px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bottom{display:grid;grid-template-columns:743px 1fr;gap:38px;margin-top:2px}
+.red{border:2.5px solid #dc2626;background:#fdecec;border-radius:14px;padding:9px 18px}
+.red h2,.dark h2{font-size:22px;margin-bottom:6px}.red h2{color:#9f1d1d}.dark h2{color:#111827}
+.f{display:flex;gap:10px;margin:3px 0;font-size:14px;line-height:1.28}.f .tag{flex:0 0 70px;text-align:center;height:20px;line-height:20px;margin-top:1px}.f b{color:#9f1d1d}
+.red p{font-size:14px;margin-top:6px;border-top:1.5px solid #f3b4b4;padding-top:5px}
+.dark{border:2.5px solid #374151;background:#f7f8fa;border-radius:14px;padding:9px 18px;font-size:14px}
+.dark .cols{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:20px}
+.dark h4{font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#374151;margin-bottom:3px;border-bottom:1.5px solid #9ca3af}
+.dark ol{padding-left:18px}.dark ol li{padding-left:0}.dark ol li:before{display:none}
+.arrow{position:absolute;height:0;border-top:3px solid #1f2937}
+.arrow:after{content:"";position:absolute;right:-4px;top:-8px;border:6.5px solid transparent;border-left:11px solid #1f2937}
+.arrow.d{border-top-style:dashed}
+</style></head><body>
+
+<div class="hdr">
+  <div>
+    <h1>ITREM <span>·</span> IT Reminder Management</h1>
+    <div class="sub">Big picture: dari input item IT (lisensi, domain, SSL, garansi, kontrak) sampai reminder WhatsApp ke grup tim IT &amp; email peringatan</div>
+  </div>
+  <div class="meta"><b>Diperbarui 8 Desember 2026</b> · branch <code>dev</code> (<code>72ad8c7</code>)<br>
+    Disusun dari: <code>routes/</code>, <code>app/</code>, <code>config/</code>, <code>database/migrations</code>, <code>plan/deploy-jenkins.md</code>, <code>plan/dokumentasi/14-*</code><br>
+    <span class="legend"><span><i></i>otomatis</span><span><i class="d"></i>input manual</span><span style="color:#9f1d1d">? = perlu dikonfirmasi</span></span></div>
+</div>
+
+<div class="top">
+  <!-- 1 -->
+  <div>
+    <div class="colh"><span class="num" style="background:#e0a91b">1</span>Sumber data</div>
+    <div class="box y"><h3>Login · Bausec SSO</h3><div class="s">NIK + password dicek di Bausec, tanpa login lokal</div>
+      <ul><li><code>POST /api/auth/login</code>, role untuk app <code>IT-REM</code></li>
+        <li><b>IT-admin</b> → Admin · <b>Manager</b> → Manager · role lain → <b>Staff</b></li>
+        <li>Tanpa role → ditolak "NIK atau password salah."</li>
+        <li>User lokal dibuat/disinkron otomatis, dicocokkan <b>hanya lewat NIK</b></li></ul></div>
+    <div class="box y dash"><h3>Input manual (UI)</h3>
+      <ul><li><b>Item:</b> nama, kategori, vendor, departemen, PIC, tanggal expired, jadwal <b>H-n</b> (0–365, min. 1)</li>
+        <li><b>Pembayaran:</b> periode, no. invoice, tgl bayar, expired baru</li>
+        <li><b>Bukti bayar:</b> PDF/JPG ≤ 5 MB, maks. 10 file</li></ul></div>
+    <div class="box y dash"><h3>Master data</h3>
+      <ul><li><b>Kategori</b> (7 bawaan): <span class="pill">LIC</span><span class="pill">DOM</span><span class="pill">SSL</span><span class="pill">WEB</span><span class="pill">PWEB</span><span class="pill">WAR</span><span class="pill">MNT</span></li>
+        <li><b>Vendor</b>, <b>Departemen</b>; user dari login pertama</li></ul></div>
+    <div class="box y dash"><h3>Settings (Admin)</h3>
+      <ul><li>Jam cek (09:00 WIB), interval overdue (1 hari), saklar <b>Pengiriman aktif</b></li>
+        <li>ID grup WA &amp; email peringatan <b>hanya dari <code>.env</code></b></li></ul></div>
+    <div class="q">? Nama field respons Bausec masih tebakan (contoh asli belum diterima)</div>
+  </div>
+
+  <!-- 2 -->
+  <div>
+    <div class="colh"><span class="num" style="background:#8b5cf6">2</span>Proses utama</div>
+    <div class="box p"><h3>Siklus reminder item</h3>
+      <div class="s"><span class="st ac">Active</span> → <span class="st ds">Due Soon</span> → <span class="st ov">Overdue</span> · <span class="st ip">In Progress</span> · <span class="st sp">Stopped</span></div>
+      <div class="step"><span class="n">1</span><div><b class="t">Login &amp; role</b> <span class="bp">BP-01</span><div>Bausec → Admin / Staff / Manager</div></div></div>
+      <div class="step"><span class="n">2</span><div><b class="t">Catat item + jadwal H-n</b> <span class="bp">BP-02</span><div>Admin/Staff. Status dihitung: Due Soon sejak H-n terbesar, Overdue sejak hari expired</div></div></div>
+      <div class="step"><span class="n">3</span><div><b class="t">Cek harian</b> <span class="bp">BP-03</span><div><code>reminders:check</code> di jam Settings: perbarui status, buat log <b>Queued</b> + job. Jadwal tertinggal: hanya H-n terkecil dikirim, sisanya <b>Cancelled</b></div></div></div>
+      <div class="step"><span class="n">4</span><div><b class="t">Kirim WhatsApp</b> <span class="bp">BP-04</span><div>Antrean <code>whatsapp</code>, maks. 5 pesan/menit; retry 1·5·15·30·60 mnt s.d. 24 jam → <b>Failed</b>; Admin bisa Kirim ulang</div></div></div>
+      <div class="step"><span class="n">5</span><div><b class="t">Tindak lanjut</b> <span class="bp">BP-05</span><div><b>In Progress</b> (reminder tetap jalan) · <b>Stop</b> + alasan (reminder berhenti) · Aktifkan kembali</div></div></div>
+      <div class="step"><span class="n">6</span><div><b class="t">Bayar &amp; Perpanjang</b> <span class="bp">BP-06</span><div>Admin/Staff: catat pembayaran + bukti (ke folder item), expired digeser, jadwal baru; job siklus lama jadi <b>Cancelled</b></div></div></div>
+    </div>
+    <div class="warn">⚠ DB dev <code>db_itrem_dev</code> dipakai server dev &amp; PC: scheduler/worker cukup aktif di satu tempat (lihat Temuan)</div>
+  </div>
+
+  <!-- 3 -->
+  <div>
+    <div class="colh"><span class="num" style="background:#2b7de0">3</span>Database &amp; aplikasi</div>
+    <div class="box bl"><h3>Database · SQL Server 2016</h3><div class="s">dev: <code>db_itrem_dev</code> @ 172.16.11.72:1433 (ODBC 17 + <code>pdo_sqlsrv</code>) · tes otomatis: SQLite <code>:memory:</code></div>
+      <ul><li><b>Master:</b> <code>categories</code>, <code>vendors</code>, <code>departments</code>, <code>users</code></li>
+        <li><b>Transaksi:</b> <code>items</code>, <code>reminder_schedules</code>, <code>reminder_logs</code>, <code>payments</code>, <code>attachments</code></li>
+        <li><b>Sistem:</b> <code>settings</code>, <code>manual_chapters</code>, <code>jobs</code>, <code>sessions</code>, <code>cache</code></li>
+        <li>Hapus = soft delete (kecuali log &amp; settings)</li></ul></div>
+    <div class="box bl"><h3>Bukti bayar · share SYSTEM</h3><div class="s"><code>\\172.16.10.24\it\IT INFRA\All Tagihan\SYSTEM</code></div>
+      <ul><li>Server Linux: mount CIFS <code>/mnt/SYSTEM</code> = <code>INVOICE_SHARE_PATH</code> (path UNC hanya untuk PC Windows)</li>
+        <li><code>invoices/{Thn}/{Bln}/{id} - {nama item}/{uuid}.{ext}</code>; nama item diubah → folder ikut di-rename</li>
+        <li>Dihapus = backup 30 hari, lalu purge harian</li></ul></div>
+    <div class="box g"><h3>Web · Laravel 12 + Inertia v3</h3><div class="s">React 19 + TS, Tailwind v4 · dev: Nginx :9119 + PHP-FPM 8.3</div>
+      <ul><li>Controller → Service → Repository → Model</li>
+        <li><b>Menu:</b> Dashboard · Items · Pembayaran · Calendar · Master Data · Settings (Admin) · Panduan · Log Reminder (lonceng)</li>
+        <li>Export Excel (maks. 10.000 baris), Panduan PDF</li></ul></div>
+    <div class="box g"><h3>Antrean &amp; integrasi</h3>
+      <ul><li>Queue <code>database</code>: <code>whatsapp</code> (reminder), <code>default</code> (email)</li>
+        <li><b>wwebjs-api</b> (WhatsApp gateway, HTTP + <code>x-api-key</code>)</li>
+        <li><b>SMTP</b> (email peringatan) · <b>Bausec</b> (HTTPS)</li></ul></div>
+  </div>
+
+  <!-- 4 -->
+  <div>
+    <div class="colh"><span class="num" style="background:#4b5563">4</span>Output: kapan, apa, ke siapa</div>
+    <div class="box gr"><h3>Timeline reminder per item</h3>
+      <div class="s">contoh preset H-30 · H-14 · H-7 · H-3 · H-1; dikirim pada jam cek (default 09:00 WIB)</div>
+      <div class="tl">
+        <div class="m"><div class="d"></div><b>H-30</b>Reminder</div>
+        <div class="m"><div class="d"></div><b>H-14</b>Reminder</div>
+        <div class="m"><div class="d"></div><b>H-7</b>Reminder</div>
+        <div class="m"><div class="d"></div><b>H-3</b>Reminder</div>
+        <div class="m"><div class="d"></div><b>H-1</b>Reminder</div>
+        <div class="m x"><div class="d"></div><b>Expired</b>Overdue "hari ini"</div>
+        <div class="m o"><div class="d"></div><b>+N hari</b>Overdue</div>
+        <div class="m o"><div class="d"></div><b>+2N …</b>s.d. bayar/stop</div>
+      </div>
+      <div class="band"><div class="a">Active</div><div class="b">Due Soon (sejak H-30, H-n terbesar)</div><div class="c">Overdue</div></div>
+      <div class="s" style="margin-top:2px">In Progress &amp; Stopped diatur manual (BP-05) · N = interval overdue di Settings (default 1 hari)</div>
+      <table class="w">
+        <tr><th>Kapan</th><th>Apa</th><th>Ke siapa</th></tr>
+        <tr><td>Tanggal H-n</td><td>"REMINDER ITREM — H-n"</td><td>1 grup WA (<code>WHATSAPP_GROUP_ID</code>)</td></tr>
+        <tr><td>Hari expired, lalu tiap N hari</td><td>"OVERDUE ITREM — hari ini / lewat n hari", berhenti saat Bayar, Stop, atau item dihapus</td><td>grup WA yang sama</td></tr>
+        <tr><td>WA terputus (cek 5 mnt)</td><td>Email "Service WhatsApp tidak berjalan" + jumlah antrean + langkah pulih; ulang tiap 6 jam</td><td><code>WHATSAPP_ALERT_EMAILS</code></td></tr>
+        <tr><td>Gagal &gt; 24 jam</td><td>Log <b>Failed</b>, angka di lonceng topbar</td><td>Admin → Kirim ulang</td></tr>
+        <tr><td>Setiap saat</td><td>Dashboard KPI, Kalender, Log Reminder, Export Excel</td><td>semua role</td></tr>
+      </table>
+      <div class="two">
+        <pre class="msg">*REMINDER ITREM* — H-7
+
+*&lt;nama item&gt;*
+Kategori : SSL Certificate
+Vendor   : &lt;vendor&gt;   (bila ada)
+Expired  : Selasa, 1 Des 2026 (7 hari lagi)
+PIC      : &lt;nama PIC&gt;
+Status   : Due Soon
+Bayar terakhir : &lt;bln thn&gt; · &lt;invoice&gt;
+Detail: &lt;APP_URL&gt;/items/&lt;id&gt;</pre>
+        <div style="font-size:14px;padding-top:4px">
+          <ul><li>Pesan ke <b>grup</b>, bukan ke nomor PIC; PIC hanya disebut nama</li>
+            <li>Tanpa nominal uang</li>
+            <li>Link <b>Detail</b> dari <code>APP_URL</code> (dev <code>http://172.16.10.39:9119</code>): bisa diklik dari jaringan kantor, setelah login langsung ke detail item</li>
+            <li>Saklar <b>Pengiriman aktif</b> mati → job ditahan (cek ulang tiap 10 mnt)</li>
+            <li>Timeout respons WA → langsung <b>Failed</b> (pesan mungkin sudah masuk; cek grup dulu)</li></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- panah antar kolom -->
+  <div class="arrow d" style="left:334px;top:150px;width:30px"></div>
+  <div class="arrow" style="left:747px;top:150px;width:30px"></div>
+  <div class="arrow" style="left:1225px;top:150px;width:30px"></div>
+</div>
+
+<div class="bottom">
+  <div class="red"><h2>Temuan penting dari bedah kode</h2>
+    <div class="f"><span class="tag t-t">TINGGI</span><div><b>Format respons Bausec ditebak:</b> field <code>nik/username/name/email</code> &amp; kode HTTP password salah (<code>BausecAuthService.php:43,56</code>). Salah petakan = identitas user keliru.</div></div>
+    <div class="f"><span class="tag t-s">SEDANG</span><div><b>DB dev dipakai bersama:</b> server dev &amp; PC sama-sama ke <code>db_itrem_dev</code>. Hanya <code>reminders:check</code> yang <code>onOneServer</code>; <code>whatsapp:health</code>, <code>attachments:purge</code>, dan worker bisa jalan dobel (<code>routes/console.php:29,36,43</code>).</div></div>
+    <div class="f"><span class="tag t-s">SEDANG</span><div><b>Master Data tanpa batas role:</b> Manager bisa CRUD kategori/vendor/departemen (<code>web.php:84-88</code>); PRD: Manager hanya lihat.</div></div>
+    <div class="f"><span class="tag t-s">SEDANG</span><div><b>Kirim WA:</b> worker wajib <code>--queue=whatsapp,default</code> (job di antrean <code>whatsapp</code>); API WA lewat HTTP; Kirim ulang setelah timeout bisa dobel.</div></div>
+    <div class="f"><span class="tag t-s">SEDANG</span><div><b>PHP:</b> <code>composer.json:9</code> <code>^8.2</code>, tapi <code>maatwebsite/excel</code> 4.0.7 butuh <code>^8.3</code> (<code>composer.lock</code>); server sudah PHP 8.3.</div></div>
+    <div class="f"><span class="tag t-r">RENDAH</span><div><b><code>.env.example</code> masih SQLite/MySQL</b> (<code>:24-29</code>), belum contoh <code>sqlsrv</code> &amp; <code>INVOICE_SHARE_PATH=/mnt/…</code>.</div></div>
+    <div class="f"><span class="tag t-r">RENDAH</span><div><b>Kontras badge &lt; 4.5:1:</b> warning 3.1, danger 3.8, info 4.46 (<code>resources/css/app.css:28-31</code>).</div></div>
+    <p><b>Langkah cepat tanpa biaya lisensi (hanya jam kerja programmer):</b> minta contoh respons Bausec · matikan scheduler/worker di PC saat server dev aktif · tambah <code>can:manage-items</code> di Master Data bila diputuskan · ubah <code>composer.json</code> ke <code>^8.3</code> · perbarui <code>.env.example</code> · gelapkan warna teks badge.</p>
+  </div>
+  <div class="dark"><h2>Penjadwal &amp; deployment</h2>
+    <div class="cols">
+      <div><h4>Jadwal (<code>routes/console.php</code>)</h4>
+        <ul><li><b>Cron</b> <code>/etc/cron.d/itrem-scheduler</code> (user <code>www-data</code>) tiap 1 menit → <code>php8.3 artisan schedule:run</code>, log <code>scheduler.log</code></li>
+          <li><b>Jam Settings</b> (09:00 WIB): <code>reminders:check</code> <span class="bp">BP-03</span>, <code>onOneServer</code>, tanpa tumpang tindih</li>
+          <li><b>Tiap 5 menit:</b> <code>whatsapp:health</code> → email bila terputus <span class="bp">BP-07</span></li>
+          <li><b>Harian 00:00:</b> <code>attachments:purge</code> (backup &gt; 30 hari) <span class="bp">BP-08</span></li>
+          <li><b>Worker</b> (rencana): systemd <code>itrem-queue</code>, <code>queue:work --queue=whatsapp,default --max-time=3600</code></li>
+          <li>Pemicu non-cron: simpan item / bayar menghitung ulang status</li></ul></div>
+      <div><h4>Jenkins <code>svr-cicd</code> → server app</h4>
+        <ol><li>Checkout <code>itbaracoal/itrem</code> branch <code>main</code></li>
+          <li><code>composer install</code> + <code>npm ci</code> → <code>artisan test</code> (187 tes, SQLite) + typecheck</li>
+          <li><code>npm run build</code> + <code>composer --no-dev</code> → tar → <code>scp</code></li>
+          <li>Ekstrak ke <code>releases/itrem-N</code>, link <code>.env</code> &amp; <code>storage</code> dari <code>shared/</code></li>
+          <li><code>migrate --force</code> → <code>optimize</code></li>
+          <li>Pindah symlink <code>current</code> → reload <code>php8.3-fpm</code> → <code>queue:restart</code></li>
+          <li>Health check <code>/up</code> = 200; simpan 5 release; gagal setelah aktif → <b>rollback otomatis</b></li></ol></div>
+      <div><h4>Server &amp; koneksi</h4>
+        <ul><li><b>Dev</b> <code>svr-ctc-dev</code> 172.16.10.39 (Ubuntu 22.04): Nginx :9119, PHP-FPM <b>8.3</b> di samping 8.1 (<code>php</code> default tetap 8.1)</li>
+          <li><code>/var/www/itremainder/{releases, current, shared/.env, shared/storage}</code>, user deploy <code>jenkins-itremainder</code></li>
+          <li>SQL Server :1433 · share SMB → <code>/mnt/SYSTEM</code> · <b>wwebjs-api</b> (HTTP) · <b>SMTP</b> · <b>Bausec</b> (HTTPS)</li></ul>
+        <div class="q">? Server &amp; DB produksi belum ditentukan · di server dev worker <code>itrem-queue</code> belum dipasang &amp; <code>WHATSAPP_*</code> masih kosong · reboot kernel dev menunggu admin</div></div>
+    </div>
+  </div>
+</div>
+</body></html>

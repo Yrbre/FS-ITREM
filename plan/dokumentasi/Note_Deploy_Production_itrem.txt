@@ -1,0 +1,1166 @@
+PANDUAN DEPLOY ITREM (LARAVEL 12 + REACT) DENGAN JENKINS
+Dari server development (svr-ctc-dev) ke server production
+
+Disusun 2026-12-08 dari proses yang benar-benar dijalankan di server dev.
+Pasangan dokumen:
+- plan/deploy-jenkins.md          : Jenkinsfile lengkap + penjelasan
+- plan/deploy-jenkins-setup.md    : runbook setup (versi markdown)
+- Note_CICD_Jenkins_itremainder.txt : dasar CI/CD (SSH key, GitHub, hello-test)
+
+Cara membaca setiap langkah:
+  TUJUAN            : kenapa langkah ini perlu
+  PERINTAH          : yang diketik di terminal
+  PENJELASAN        : fungsi tiap perintah
+  CEK               : perintah untuk memastikan hasil
+  JIKA SESUAI       : lanjut ke langkah berikutnya
+  JIKA BELUM SESUAI : apa yang dilakukan
+
+Nilai yang diawali/diakhiri < > (mis. <IP_PROD>) WAJIB diganti dengan nilai
+server production. Nilai dev ditulis sebagai contoh.
+
+======================================================================
+1. TUJUAN
+======================================================================
+
+1.  Mengetahui urutan lengkap memasang ITREM di server baru.
+2.  Mengetahui apa yang dicek di setiap langkah dan tindakan bila gagal.
+3.  Memasang PHP 8.3 TANPA mengganggu aplikasi lama yang memakai PHP 8.1.
+4.  Menyiapkan Jenkins (build + tes) dan server aplikasi (jalankan app).
+5.  Menghindari error yang sudah pernah terjadi di server dev.
+
+PERBEDAAN DENGAN PIPELINE hello-test:
+hello-test hanya mengirim 1 file index.php. ITREM adalah aplikasi Laravel:
+perlu composer install, npm build, tes otomatis, file .env, folder storage
+bersama, migrasi database, cache, queue worker, scheduler, dan rollback.
+
+======================================================================
+2. GAMBARAN ARSITEKTUR
+======================================================================
+
+Developer
+   |  push ke branch main
+   v
+GitHub  git@github.com:itbaracoal/itrem.git
+   |
+   v
+Jenkins  svr-cicd 172.16.10.54:8080 (user: jenkins)
+   |  1. Checkout
+   |  2. composer install + npm ci          (PHP 8.3 CLI, Node 20)
+   |  3. php artisan test (177 tes, SQLite di memori, TIDAK menyentuh DB)
+   |  4. npm run build + composer --no-dev + tar paket (/tmp/itrem-N.tar.gz)
+   |  5. scp paket ke server aplikasi
+   v
+Server aplikasi (dev: svr-ctc-dev 172.16.10.39 | prod: <IP_PROD>)
+   |  6. ekstrak ke releases/itrem-N, link .env & storage dari shared/
+   |  7. php8.3 artisan migrate --force + optimize
+   |  8. pindah symlink current -> releases/itrem-N
+   |  9. reload php8.3-fpm + queue:restart
+   v
+Jenkins 10. health check  http://<IP>:<PORT>/up  harus HTTP 200
+        11. hapus release lama (simpan 5)
+        Gagal setelah aktif -> ROLLBACK otomatis ke release sebelumnya
+
+Struktur folder di server aplikasi:
+
+/var/www/itremainder/
+  +-- current -> releases/itrem-N     (release yang sedang dipakai Nginx)
+  +-- releases/
+  |     +-- itrem-5/
+  |     +-- itrem-6/
+  +-- shared/
+  |     +-- .env                      (konfigurasi + password, TIDAK di git)
+  |     +-- storage/                  (log, cache, session, bukti bayar)
+  +-- .previous_release               (dipakai untuk rollback)
+
+======================================================================
+3. INVENTARIS SERVER
+======================================================================
+
+A. Jenkins (build)            -- dipakai bersama dev & prod
+   Hostname    : svr-cicd
+   IP          : 172.16.10.54   Port 8080
+   OS          : Ubuntu 22.04
+   User        : jenkins (uid 110)
+   PHP default : 8.1.2 (bawaan Ubuntu, JANGAN diubah)
+   Ditambahkan : php8.3-cli 8.3.37, Composer 2.11.3 (/usr/local/bin/composer),
+                 Node 20.20.2 + npm 10.8.2
+
+B. Server DEV (sudah jalan)
+   Hostname    : svr-ctc-dev    IP 172.16.10.39
+   OS          : Ubuntu 22.04
+   Program lain: bausecssl, dtkar_dev, hr_report_dev (PHP 8.1, Nginx,
+                 supervisor, Node 16) -- TIDAK BOLEH TERGANGGU
+   PHP default : 8.1.34 (tetap)
+   Ditambahkan : php8.3 + php8.3-fpm 8.3.37, sqlsrv/pdo_sqlsrv 5.12.0
+   URL         : http://172.16.10.39:9119
+   Folder      : /var/www/itremainder
+   User deploy : jenkins-itremainder
+   Database    : SQL Server 172.16.11.72:1433, db_itrem_dev
+
+C. Server PRODUCTION (isi sebelum mulai)
+   Hostname    : <HOST_PROD>
+   IP          : <IP_PROD>
+   OS          : <cek di langkah P1>
+   Port app    : <PORT_PROD>         (pastikan belum dipakai, langkah P1)
+   Folder      : /var/www/itremainder  (disarankan sama dengan dev)
+   User deploy : jenkins-itremainder   (disarankan sama dengan dev)
+   Database    : <HOST_DB_PROD>:1433, <DB_PROD>, user <USER_DB_PROD>
+                 (database DIBUAT oleh admin DB; user harus boleh membuat
+                 tabel: db_owner / db_ddladmin)
+
+======================================================================
+4. ATURAN WAJIB SELAMA SETUP
+======================================================================
+
+1.  JANGAN jalankan "apt upgrade". Setelah repo baru ditambahkan, apt akan
+    bilang "X packages can be upgraded" -- abaikan. Upgrade bisa mengubah
+    PHP 8.1 yang dipakai aplikasi lain.
+2.  SELALU simulasi dulu sebelum memasang paket:
+        apt install -s <paket> | grep -E '^(Inst|Remv)'
+    Aman  : hanya Inst paket baru / php8.3-* / lib*.
+    STOP  : ada "Remv" (paket dihapus) atau "Inst php8.1-..." (PHP lama
+            berubah), atau paket service baru yang tidak diminta
+            (unattended-upgrades, packagekit, dll).
+3.  Layar "needrestart" (daftar service yang mau di-restart): pilih CANCEL.
+    Layar "Newer kernel available": tekan OK, JANGAN reboot. Reboot adalah
+    keputusan admin/senior.
+4.  JANGAN ubah perintah "php" default. Semua perintah ITREM memanggil
+    "php8.3" secara eksplisit.
+5.  Sebelum mengubah file konfigurasi: BACKUP dulu, ubah, cek perbedaan
+    dengan diff, uji (nginx -t / visudo -c), baru terapkan.
+6.  JANGAN chmod 777. JANGAN kirim isi .env, password, APP_KEY, atau
+    private key ke chat / email / git.
+7.  Variabel shell (mis. F=..., B=...) hanya berlaku di terminal tempat ia
+    dibuat. Jalankan berurutan di terminal yang sama.
+
+======================================================================
+5. URUTAN BESAR (CHECKLIST)
+======================================================================
+
+BAGIAN J - JENKINS (svr-cicd)         [sudah selesai, cukup DICEK]
+  [ ] J1  Cek tool build sebagai user jenkins
+  [ ] J2  Kunci SSH Jenkins -> server production
+
+BAGIAN P - SERVER PRODUCTION
+  [ ] P1  Cek kondisi awal (OS, PHP, Nginx, port, folder)
+  [ ] P2  Backup /etc/php dan /etc/nginx
+  [ ] P3  Kunci "php" ke versi lama (bila PHP lain sudah ada)
+  [ ] P4  Tambah repo PHP 8.3 (cara manual)
+  [ ] P5  Simulasi + pasang PHP 8.3 + FPM
+  [ ] P6  Cek PHP lama tidak berubah
+  [ ] P7  Driver ODBC 17 SQL Server
+  [ ] P8  Ekstensi sqlsrv + pdo_sqlsrv untuk PHP 8.3
+  [ ] P9  Uji jaringan + login database
+  [ ] P10 User deploy + kunci SSH dari Jenkins
+  [ ] P11 Folder deploy + izin (ACL)
+  [ ] P12 File shared/.env
+  [ ] P13 Nginx vhost (socket php8.3)
+  [ ] P14 Izin sudo reload php8.3-fpm
+  [ ] P15 (opsional) Mount folder bukti bayar
+
+BAGIAN C - JOB JENKINS PRODUCTION
+  [ ] C1  Buat job baru itrem-prod (Jenkinsfile versi prod)
+  [ ] C2  Build Now + baca hasil per stage
+
+BAGIAN D - SETELAH DEPLOY PERTAMA BERHASIL
+  [ ] D1  Verifikasi aplikasi + login
+  [ ] D2  Cron scheduler
+  [ ] D3  Queue worker (systemd)
+  [ ] D4  Aktifkan WhatsApp + email
+  [ ] D5  Uji rollback
+  [ ] D6  Bersihkan sisa build gagal
+
+======================================================================
+6. BAGIAN J - JENKINS (svr-cicd 172.16.10.54)
+======================================================================
+
+Jenkins dipakai bersama untuk dev dan prod. Tool sudah dipasang saat setup
+dev (2026-12-08). Langkah ini hanya memastikan masih ada.
+
+----------------------------------------------------------------------
+J1. CEK TOOL BUILD
+----------------------------------------------------------------------
+TUJUAN
+  Stage Install/Test/Build berjalan di svr-cicd sebagai user jenkins.
+
+PERINTAH (di svr-cicd)
+  sudo -u jenkins bash -lc 'php8.3 -v | head -1; php8.3 /usr/local/bin/composer -V | head -1; node -v; npm -v; php -v | head -1'
+
+PENJELASAN
+  sudo -u jenkins : jalankan sebagai user yang menjalankan build
+  bash -lc        : shell login, PATH sama seperti saat build
+
+CEK
+  PHP 8.3.x, Composer 2.x, v20.x, 10.x, dan "php" default tetap 8.1.2.
+
+JIKA SESUAI
+  Lanjut J2.
+
+JIKA BELUM SESUAI
+  Pasang ulang mengikuti langkah P3-P5 (cukup php8.3-cli + ekstensi, TANPA
+  fpm/sqlsrv), lalu:
+    curl -sS https://getcomposer.org/installer -o /tmp/composer-setup.php
+    php8.3 /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer
+    rm /tmp/composer-setup.php
+  Node 20:
+    curl -fsSL https://deb.nodesource.com/setup_20.x -o /tmp/nodesource_setup.sh
+    bash /tmp/nodesource_setup.sh      (ikut memasang gnupg, apt-transport-https)
+    apt install -s nodejs | grep -E '^(Inst|Remv)'   -> hanya "Inst nodejs"
+    apt install -y nodejs
+  Ekstensi untuk build/tes: php8.3-cli mbstring xml zip gd intl curl sqlite3
+  bcmath + unzip. "php8.3-sqlite3" wajib: tes memakai SQLite di memori.
+
+----------------------------------------------------------------------
+J2. KUNCI SSH JENKINS -> SERVER PRODUCTION
+----------------------------------------------------------------------
+TUJUAN
+  Jenkins bisa login ke server prod untuk upload paket dan menjalankan
+  perintah deploy. Gunakan kunci TERPISAH dari dev, supaya akses prod bisa
+  dicabut tanpa mengganggu dev.
+
+PERINTAH (di svr-cicd)
+  sudo -u jenkins -H ssh-keygen -t ed25519 -N "" \
+    -C "jenkins-to-<HOST_PROD>-itrem" \
+    -f /var/lib/jenkins/.ssh/itrem_prod_ed25519
+  sudo -u jenkins -H cat /var/lib/jenkins/.ssh/itrem_prod_ed25519.pub
+
+PENJELASAN
+  ssh-keygen : membuat pasangan kunci. File tanpa .pub = private key (tetap
+               di Jenkins). File .pub = public key (dipasang di prod, P10).
+  -N ""      : tanpa passphrase, karena dipakai otomatis oleh Jenkins.
+
+CEK
+  ls -l /var/lib/jenkins/.ssh/itrem_prod_ed25519*  -> 2 file, pemilik jenkins
+
+JIKA SESUAI
+  Simpan isi .pub untuk langkah P10.
+
+JIKA BELUM SESUAI
+  Pastikan folder /var/lib/jenkins/.ssh ada (pemilik jenkins, chmod 700).
+
+======================================================================
+7. BAGIAN P - SERVER PRODUCTION
+======================================================================
+
+Login ke server prod sebagai admin yang boleh sudo.
+
+----------------------------------------------------------------------
+P1. CEK KONDISI AWAL (hanya membaca)
+----------------------------------------------------------------------
+TUJUAN
+  Tahu apa yang sudah ada, supaya tidak menimpa program lain.
+
+PERINTAH
+  hostname; hostname -I
+  lsb_release -a
+  php -v; ls /etc/php/
+  systemctl list-units --type=service | grep -E 'fpm|nginx|apache|supervisor'
+  ls -l /etc/nginx/sites-enabled/
+  sudo ss -ltnp | grep -E ':<PORT_PROD> '
+  sudo ls -la /var/www/itremainder 2>/dev/null
+  id jenkins-itremainder
+
+PENJELASAN
+  ls /etc/php          : versi PHP yang terpasang (bisa lebih dari satu)
+  sites-enabled        : daftar website Nginx yang aktif (catat namanya)
+  ss -ltnp             : apakah port prod sudah dipakai program lain
+  ls /var/www/...      : apakah folder deploy sudah ada / berisi
+  CATATAN: "grep -r" TIDAK mengikuti symlink. Untuk mencari isi config
+  Nginx pakai "grep -R" atau cari di /etc/nginx/sites-available/.
+
+CEK
+  Catat: versi Ubuntu, versi PHP, nama site Nginx, port, isi folder.
+
+JIKA SESUAI (Ubuntu 22.04, Nginx, port kosong, folder kosong/tidak ada)
+  Lanjut P2.
+
+JIKA BELUM SESUAI
+  - Bukan Ubuntu/Debian atau memakai Apache: perintah berbeda, konsultasi
+    dulu sebelum lanjut.
+  - Port sudah dipakai: pilih port lain, catat sebagai <PORT_PROD>.
+  - Folder sudah berisi release aplikasi lain: pakai folder lain, mis.
+    /var/www/itrem, dan sesuaikan BASE di Jenkinsfile + semua perintah.
+  - PHP 8.3 sudah ada: lewati P4-P5, cek ekstensi di P6.
+
+----------------------------------------------------------------------
+P2. BACKUP KONFIGURASI
+----------------------------------------------------------------------
+TUJUAN
+  Bisa kembali ke kondisi awal bila ada yang salah.
+
+PERINTAH
+  mkdir -p ~/cek-php
+  sudo tar -czf ~/cek-php/backup-etc-$(date +%F).tar.gz /etc/php /etc/nginx
+  dpkg -l | grep -E '^ii +php' > ~/cek-php/sebelum.txt
+  wc -l ~/cek-php/sebelum.txt
+
+PENJELASAN
+  tar          : arsip folder konfigurasi PHP dan Nginx
+                 (perhatikan SPASI antara /etc/php dan /etc/nginx)
+  sebelum.txt  : daftar paket PHP sebelum instalasi, untuk dibandingkan
+
+CEK
+  ls -lh ~/cek-php/   -> file backup dan sebelum.txt ada
+
+JIKA SESUAI
+  Lanjut P3.
+
+JIKA BELUM SESUAI
+  "Cannot stat": periksa spasi antar path, ulangi.
+
+----------------------------------------------------------------------
+P3. KUNCI "php" KE VERSI LAMA
+----------------------------------------------------------------------
+TUJUAN
+  Di Ubuntu, memasang PHP 8.3 otomatis memindahkan perintah "php" ke versi
+  tertinggi (mode auto). Program lain yang memanggil "php" bisa rusak.
+  Langkah ini mengunci "php" ke versi lama. (Lewati bila belum ada PHP.)
+
+PERINTAH (ganti 8.1 bila versi lama berbeda)
+  for t in php phar phar.phar phpize php-config; do
+    [ -e /usr/bin/${t}8.1 ] && sudo update-alternatives --set $t /usr/bin/${t}8.1
+  done
+  update-alternatives --display php | head -3
+
+CEK
+  "php - manual mode" dan "link currently points to /usr/bin/php8.1"
+
+JIKA SESUAI
+  Lanjut P4.
+
+JIKA BELUM SESUAI
+  Masih "auto mode": jalankan ulang perintah di atas, pastikan
+  /usr/bin/php8.1 ada (ls /usr/bin/php*).
+
+----------------------------------------------------------------------
+P4. TAMBAH REPO PHP 8.3 (CARA MANUAL)
+----------------------------------------------------------------------
+TUJUAN
+  Ubuntu 22.04 tidak menyediakan PHP 8.3; repo ondrej yang menyediakan.
+
+CEK DULU
+  ls /etc/apt/sources.list.d/   -> bila sudah ada ondrej / sury, LEWATI P4.
+
+KENAPA MANUAL
+  "add-apt-repository" sering tidak ada di Ubuntu server. Memasang
+  software-properties-common ikut membawa +50 paket termasuk
+  unattended-upgrades (server update sendiri tiap hari) dan packagekit.
+  Cara manual cukup 2 file, tanpa paket tambahan.
+
+PERINTAH
+  sudo mkdir -p /etc/apt/keyrings
+  sudo curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x14AA40EC0831756756D7F66C4F4EA0AAE5267A6C' -o /etc/apt/keyrings/ondrej-php.asc
+  head -1 /etc/apt/keyrings/ondrej-php.asc
+  echo "deb [signed-by=/etc/apt/keyrings/ondrej-php.asc] https://ppa.launchpadcontent.net/ondrej/php/ubuntu jammy main" | sudo tee /etc/apt/sources.list.d/ondrej-php.list
+  sudo apt update
+  apt-cache policy php8.3-cli | head -3
+
+PENJELASAN
+  .asc           : kunci tanda tangan repo, apt memverifikasi paket asli
+  signed-by      : kunci hanya berlaku untuk repo ini
+  jammy          : nama kode Ubuntu 22.04 (ganti bila versi lain)
+  apt update     : hanya memperbarui daftar, tidak memasang apa pun
+
+CEK
+  head -1        -> -----BEGIN PGP PUBLIC KEY BLOCK-----
+  apt update     -> baris ondrej tanpa error NO_PUBKEY
+  apt-cache      -> Candidate: 8.3.x
+
+JIKA SESUAI
+  Lanjut P5. Abaikan "X packages can be upgraded".
+
+JIKA BELUM SESUAI
+  - NO_PUBKEY / not signed: kunci salah, hapus file .asc dan .list,
+    ulangi unduh kunci.
+  - Timeout: server butuh proxy internet, tanyakan admin jaringan.
+
+----------------------------------------------------------------------
+P5. SIMULASI + PASANG PHP 8.3 + FPM
+----------------------------------------------------------------------
+TUJUAN
+  PHP 8.3 (CLI untuk artisan, FPM untuk web) berdampingan dengan PHP lama.
+
+PERINTAH SIMULASI (tidak memasang)
+  PKG="php8.3-fpm php8.3-cli php8.3-mbstring php8.3-xml php8.3-zip php8.3-gd php8.3-intl php8.3-curl php8.3-bcmath php8.3-sqlite3 php8.3-dev unixodbc-dev"
+  apt install -s $PKG | grep -E '^(Inst|Remv)'
+
+PENJELASAN
+  php8.3-dev, unixodbc-dev : dibutuhkan untuk kompilasi sqlsrv (P8)
+  TANPA php-pear           : paket itu menarik paket meta php-* yang bisa
+                             memasang versi PHP terbaru lain
+
+CEK SIMULASI
+  Aman : Inst php8.3-*, php-common, unixodbc-dev, lib*
+  Wajar: "Inst libgd3 [2.3.0] (2.3.3...)" = upgrade kecil library gambar
+  STOP : Remv, Inst php8.1-*, Inst php8.4-*/php8.5-*
+
+JIKA SIMULASI AMAN
+  sudo apt install -y $PKG
+  sudo systemctl enable --now php8.3-fpm
+  (needrestart -> Cancel)
+
+JIKA SIMULASI TIDAK AMAN
+  Jangan pasang. Simpan hasil simulasi, konsultasikan.
+
+----------------------------------------------------------------------
+P6. CEK PHP LAMA TIDAK BERUBAH
+----------------------------------------------------------------------
+PERINTAH
+  php -v | head -1
+  php8.3 -v | head -1
+  systemctl is-active php8.1-fpm php8.3-fpm
+  ls /run/php/
+  dpkg -l | grep -E '^ii +php8\.1' | diff <(grep php8.1 ~/cek-php/sebelum.txt) - && echo "Paket 8.1 SAMA"
+
+CEK
+  php -v            -> TETAP versi lama
+  php8.3 -v         -> 8.3.x
+  is-active         -> active active
+  /run/php/         -> php8.1-fpm.sock dan php8.3-fpm.sock
+  diff              -> "Paket 8.1 SAMA"
+
+JIKA SESUAI
+  Lanjut P7.
+
+JIKA BELUM SESUAI
+  - php -v jadi 8.3: ulangi P3.
+  - Paket 8.1 berubah: hentikan, laporkan ke admin, bandingkan dengan
+    sebelum.txt.
+  - php8.3-fpm inactive: sudo journalctl -u php8.3-fpm -n 30
+
+----------------------------------------------------------------------
+P7. DRIVER ODBC 17 UNTUK SQL SERVER
+----------------------------------------------------------------------
+TUJUAN
+  PHP butuh driver Microsoft untuk bicara ke SQL Server. Pakai versi 17
+  (versi 18 mewajibkan enkripsi; SQL Server 2016 tanpa sertifikat gagal).
+
+CEK DULU
+  odbcinst -q -d    -> bila sudah ada [ODBC Driver 17 for SQL Server], LEWATI.
+
+PERINTAH
+  curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+  curl -fsSL https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
+  sudo apt update
+  sudo ACCEPT_EULA=Y apt install -s msodbcsql17 | grep -E '^(Inst|Remv)'
+  sudo ACCEPT_EULA=Y apt install -y msodbcsql17
+
+CEK
+  odbcinst -q -d    -> [ODBC Driver 17 for SQL Server]
+
+JIKA BELUM SESUAI
+  Bila gpg belum ada, simulasikan dulu "apt install -s gpg".
+
+----------------------------------------------------------------------
+P8. EKSTENSI sqlsrv + pdo_sqlsrv UNTUK PHP 8.3
+----------------------------------------------------------------------
+TUJUAN
+  Laravel DB_CONNECTION=sqlsrv butuh pdo_sqlsrv. Dikompilasi dengan
+  phpize8.3 supaya pasti masuk ke PHP 8.3, bukan PHP lama.
+
+PERINTAH
+  apt install -s build-essential | grep -E '^(Inst|Remv)'
+  sudo apt install -y build-essential          (bila belum ada)
+  mkdir -p ~/build-sqlsrv && cd ~/build-sqlsrv
+  for e in sqlsrv pdo_sqlsrv; do
+    curl -fsSLO https://pecl.php.net/get/$e-5.12.0.tgz
+    tar -xzf $e-5.12.0.tgz
+    (cd $e-5.12.0 && phpize8.3 && ./configure --with-php-config=/usr/bin/php-config8.3 && make -j"$(nproc)")
+  done
+  ls -l */.libs/*.so
+
+PENJELASAN
+  phpize8.3 / php-config8.3 : menyiapkan kompilasi khusus PHP 8.3
+  make                      : menghasilkan file .so di folder .libs/
+
+DIKETAHUI DI DEV
+  make bisa berhenti dengan:
+    "libltdl.la is not a valid libtool archive"
+  Ini TIDAK masalah: file .so sudah jadi (sekitar 420 KB). Lanjutkan
+  dengan pemasangan manual di bawah.
+
+PERINTAH PASANG
+  EXT=$(php-config8.3 --extension-dir); echo $EXT
+  sudo install -m 644 sqlsrv-5.12.0/.libs/sqlsrv.so pdo_sqlsrv-5.12.0/.libs/pdo_sqlsrv.so "$EXT"/
+  ldd "$EXT"/pdo_sqlsrv.so | grep -E 'odbc|not found'
+  printf "; priority=20\nextension=sqlsrv.so\n"     | sudo tee /etc/php/8.3/mods-available/sqlsrv.ini
+  printf "; priority=30\nextension=pdo_sqlsrv.so\n" | sudo tee /etc/php/8.3/mods-available/pdo_sqlsrv.ini
+  sudo phpenmod -v 8.3 sqlsrv pdo_sqlsrv
+  sudo systemctl restart php8.3-fpm
+
+CEK
+  php8.3 -m | grep -i sqlsrv       -> pdo_sqlsrv dan sqlsrv
+  php8.1 -m | grep -ci sqlsrv      -> 0 (PHP lama tidak disentuh)
+  ldd                              -> libodbc ditemukan, tidak ada "not found"
+  systemctl is-active php8.3-fpm   -> active
+
+JIKA BELUM SESUAI
+  - ldd "not found": paket unixodbc belum terpasang (P5).
+  - .so tidak ada: lihat error configure/make pertama di output.
+
+----------------------------------------------------------------------
+P9. UJI JARINGAN + LOGIN DATABASE
+----------------------------------------------------------------------
+TUJUAN
+  Pastikan server bisa login ke database SEBELUM Jenkins menjalankan
+  migrate.
+
+PERINTAH
+  nc -zv <HOST_DB_PROD> 1433
+  read -s -p "Password DB: " DBPASS; echo; export DBPASS
+  php8.3 -r 'new PDO("sqlsrv:Server=<HOST_DB_PROD>,1433;Database=<DB_PROD>", "<USER_DB_PROD>", getenv("DBPASS")); echo "KONEKSI OK\n";'
+  unset DBPASS
+
+PENJELASAN
+  nc -zv   : port 1433 terbuka dari server ini?
+  read -s  : password tidak tampil di layar dan tidak masuk history
+  unset    : hapus password dari memori terminal
+
+CEK
+  nc  -> "succeeded"
+  php -> "KONEKSI OK"
+
+JIKA BELUM SESUAI
+  - nc timeout: firewall, minta admin jaringan buka 1433.
+  - "Login failed for user '<...>'": nama user/password salah. Jangan
+    tulis tanda < > secara harfiah.
+  - "Cannot open database": database belum dibuat / user tidak punya akses.
+
+----------------------------------------------------------------------
+P10. USER DEPLOY + KUNCI SSH DARI JENKINS
+----------------------------------------------------------------------
+TUJUAN
+  User khusus yang dipakai Jenkins untuk deploy (bukan admin, bukan root).
+
+PERINTAH
+  id jenkins-itremainder || sudo adduser --disabled-password --gecos "" jenkins-itremainder
+  sudo install -d -m 700 -o jenkins-itremainder -g jenkins-itremainder /home/jenkins-itremainder/.ssh
+  sudo nano /home/jenkins-itremainder/.ssh/authorized_keys
+      (tempel SATU baris isi itrem_prod_ed25519.pub dari J2)
+  sudo chown jenkins-itremainder:jenkins-itremainder /home/jenkins-itremainder/.ssh/authorized_keys
+  sudo chmod 600 /home/jenkins-itremainder/.ssh/authorized_keys
+
+UJI (di svr-cicd)
+  sudo -u jenkins ssh -i /var/lib/jenkins/.ssh/itrem_prod_ed25519 \
+    -o IdentitiesOnly=yes jenkins-itremainder@<IP_PROD> 'hostname && id'
+  (pertama kali: ketik "yes" untuk menyimpan host key)
+
+CEK
+  Menampilkan <HOST_PROD> dan uid=...(jenkins-itremainder).
+
+JIKA BELUM SESUAI
+  "Permission denied (publickey)": cek isi authorized_keys (satu baris
+  utuh), izin .ssh 700 dan authorized_keys 600, pemilik benar.
+
+----------------------------------------------------------------------
+P11. FOLDER DEPLOY + IZIN
+----------------------------------------------------------------------
+TUJUAN
+  User deploy dan web (www-data) sama-sama bisa menulis storage. Tanpa ini
+  muncul error 500 "Permission denied" pada log/cache.
+
+PERINTAH
+  dpkg -l acl | grep ^ii     (kosong -> simulasi lalu: sudo apt install -y acl)
+  sudo usermod -aG www-data jenkins-itremainder
+  B=/var/www/itremainder
+  sudo mkdir -p $B/releases $B/shared/storage/app/public $B/shared/storage/framework/{cache,sessions,views} $B/shared/storage/logs
+  sudo chown jenkins-itremainder:www-data $B
+  sudo chmod 2750 $B
+  sudo chown -R jenkins-itremainder:www-data $B/releases $B/shared
+  sudo chmod -R 2775 $B/shared/storage
+  sudo setfacl -R  -m u:www-data:rwX -m u:jenkins-itremainder:rwX $B/shared/storage
+  sudo setfacl -dR -m u:www-data:rwX -m u:jenkins-itremainder:rwX $B/shared/storage
+
+PENJELASAN
+  usermod -aG     : user deploy masuk grup web
+  chmod 2750 $B   : folder utama tertutup untuk user lain; angka 2 (setgid)
+                    = file baru otomatis ikut grup www-data
+  setfacl -R      : izin tulis untuk file yang sudah ada
+  setfacl -dR     : izin DEFAULT untuk file baru (mis. log harian)
+
+CEK
+  sudo getfacl $B/shared/storage/logs | grep www-data
+    -> user:www-data:rwx  dan  default:user:www-data:rwx
+
+CATATAN
+  Admin biasa akan mendapat "Permission denied" saat cd ke folder ini. Itu
+  disengaja. Untuk melihat isinya:
+    sudo ls -la /var/www/itremainder
+  atau masuk sebagai user deploy:
+    sudo -iu jenkins-itremainder     (keluar: exit)
+  JANGAN membuka izin dengan chmod o+rx / 777.
+
+----------------------------------------------------------------------
+P12. FILE shared/.env
+----------------------------------------------------------------------
+TUJUAN
+  Konfigurasi + password hanya ada di server, tidak lewat git/Jenkins.
+
+CARA MEMBUAT
+  Pilihan A - dari paket build (setelah ada minimal 1 build yang sampai
+  Upload, file .tar.gz ada di releases/):
+    sudo -u jenkins-itremainder bash -c 'tar -xzOf /var/www/itremainder/releases/itrem-<N>.tar.gz ./.env.example > /var/www/itremainder/shared/.env'
+  Pilihan B - salin isi .env.example dari project (VS Code: Ctrl+A, Ctrl+C),
+  lalu:
+    sudo -u jenkins-itremainder nano /var/www/itremainder/shared/.env
+    tempel: klik kanan / Shift+Insert
+  JANGAN menyalin .env dari PC (APP_ENV=local, APP_DEBUG=true).
+
+BARIS YANG DIUBAH dari .env.example
+  APP_ENV=production
+  APP_KEY=<dibuat otomatis, lihat di bawah>
+  APP_DEBUG=false
+  APP_URL=http://<IP_PROD>:<PORT_PROD>
+  LOG_STACK=daily
+  LOG_LEVEL=warning
+  DB_CONNECTION=sqlsrv              (BUKAN sqlsvr)
+  DB_HOST=<HOST_DB_PROD>            (hapus tanda # di depan)
+  DB_PORT=1433                      (BUKAN 1443)
+  DB_DATABASE=<DB_PROD>
+  DB_USERNAME=<USER_DB_PROD>
+  DB_PASSWORD='<password>'          (kutip TUNGGAL)
+  BAUSEC_URL=<sama dengan dev>      (WAJIB, tanpa ini tidak bisa login)
+  BAUSEC_APP_NAME=<sama dengan dev>
+  PERINGATAN: JANGAN salin INVOICE_SHARE_PATH='\\172.16.10.24\...' dari
+  .env PC. Linux tidak mengenal path Windows; di server isi folder mount
+  (P15), mis. /mnt/SYSTEM. Kalau salah, upload gagal "penyimpanan bukti
+  bayar tidak bisa diakses (invoice_share)" (terjadi di dev 2026-12-08).
+  Biarkan dulu: MAIL_MAILER=log, WHATSAPP_* kosong, INVOICE_DISK=local
+  (diisi di D4 / P15 setelah aplikasi berjalan).
+
+  Tips nano: Ctrl+W cari, Alt+U undo, Ctrl+O simpan, Ctrl+X keluar.
+  (Alt tidak jalan: tekan Esc lalu hurufnya.)
+
+APP_KEY (tanpa tampil di layar)
+  F=/var/www/itremainder/shared/.env
+  KEY=$(php8.3 -r 'echo "base64:".base64_encode(random_bytes(32));')
+  sudo grep -q '^APP_KEY' $F && sudo sed -i "s#^APP_KEY.*#APP_KEY=$KEY#" $F || echo "APP_KEY=$KEY" | sudo tee -a $F >/dev/null
+  unset KEY
+  PENTING: APP_KEY JANGAN diganti setelah aplikasi dipakai (session dan
+  data terenkripsi jadi tidak terbaca).
+
+IZIN
+  sudo chown jenkins-itremainder:www-data $F
+  sudo chmod 640 $F
+
+CEK (aman dikirim, tanpa rahasia)
+  sudo ls -l $F
+  sudo grep -E '^(APP_ENV|APP_DEBUG|APP_URL|DB_CONNECTION|DB_HOST|DB_PORT|DB_DATABASE)=' $F
+  sudo grep -cE '^APP_KEY=base64:.+' $F
+  sudo grep -cE '^BAUSEC_URL=.+' $F
+
+  Hasil benar:
+    -rw-r----- 1 jenkins-itremainder www-data
+    APP_ENV=production, APP_DEBUG=false, APP_URL benar,
+    DB_CONNECTION=sqlsrv, DB_PORT=1433
+    angka 1 dan 1
+
+JIKA BELUM SESUAI
+  Salah ketik DB_CONNECTION / DB_PORT:
+    sudo sed -i 's/^DB_CONNECTION=.*/DB_CONNECTION=sqlsrv/; s/^DB_PORT=.*/DB_PORT=1433/' $F
+  "sed: no input files": variabel F belum dibuat di terminal ini.
+  Pemilik berubah jadi root: ulangi chown + chmod.
+
+----------------------------------------------------------------------
+P13. NGINX VHOST
+----------------------------------------------------------------------
+TUJUAN
+  Nginx melayani current/public lewat PHP 8.3 di port prod.
+
+CEK DULU
+  sudo grep -Rn "<PORT_PROD>\|itremainder" /etc/nginx/
+  Bila sudah ada file untuk itremainder: BACKUP lalu ubah (lihat bawah).
+  Bila belum ada: buat baru.
+
+BUAT BARU
+  sudo nano /etc/nginx/sites-available/itremainder
+
+  server {
+      listen <IP_PROD>:<PORT_PROD>;
+      server_name _;
+
+      root /var/www/itremainder/current/public;
+      index index.php index.html;
+
+      access_log /var/log/nginx/itremainder_access.log;
+      error_log /var/log/nginx/itremainder_error.log;
+
+      client_max_body_size 20M;
+
+      location / {
+          try_files $uri $uri/ /index.php?$query_string;
+      }
+
+      location ~ \.php$ {
+          include snippets/fastcgi-php.conf;
+          fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+          fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+          fastcgi_param DOCUMENT_ROOT $realpath_root;
+      }
+
+      location ~ /\.(?!well-known).* {
+          deny all;
+      }
+  }
+
+  sudo ln -s /etc/nginx/sites-available/itremainder /etc/nginx/sites-enabled/itremainder
+
+UBAH FILE YANG SUDAH ADA (yang dilakukan di dev)
+  sudo cp /etc/nginx/sites-available/itremainder ~/cek-php/itremainder.nginx.bak
+  sudo sed -i 's#php8.1-fpm.sock#php8.3-fpm.sock#' /etc/nginx/sites-available/itremainder
+  sudo sed -i '/fastcgi_pass unix:\/run\/php\/php8.3-fpm.sock;/a\        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;\n        fastcgi_param DOCUMENT_ROOT $realpath_root;' /etc/nginx/sites-available/itremainder
+  diff ~/cek-php/itremainder.nginx.bak /etc/nginx/sites-available/itremainder
+
+PENJELASAN
+  php8.3-fpm.sock  : ITREM WAJIB PHP 8.3; dengan 8.1 aplikasi error 500
+  $realpath_root   : PHP memakai path asli release, bukan symlink current,
+                     sehingga release baru langsung terbaca
+  deny .*          : file tersembunyi seperti .env tidak bisa diunduh
+
+TERAPKAN
+  sudo nginx -t && sudo systemctl reload nginx
+  sudo ufw status            (bila active: sudo ufw allow <PORT_PROD>/tcp)
+
+CEK
+  nginx -t  -> syntax is ok, test is successful
+  systemctl is-active nginx -> active
+  curl -s -o /dev/null -w "%{http_code}\n" http://<IP_PROD>:<PORT_PROD>/
+     -> 404 (WAJAR sebelum deploy pertama, current belum ada)
+
+JIKA BELUM SESUAI
+  nginx -t gagal: JANGAN reload. Kembalikan backup:
+    sudo cp ~/cek-php/itremainder.nginx.bak /etc/nginx/sites-available/itremainder
+  reload hanya dijalankan bila tes lolos (&&), site lain tidak terputus.
+
+----------------------------------------------------------------------
+P14. IZIN SUDO RELOAD PHP 8.3-FPM
+----------------------------------------------------------------------
+TUJUAN
+  Pipeline boleh reload php8.3-fpm tanpa password, dan HANYA itu.
+  File sudoers yang salah bisa membuat sudo tidak bisa dipakai, karena itu
+  divalidasi dulu sebelum dipasang.
+
+PERINTAH
+  sudo ls /etc/sudoers.d/
+  echo 'jenkins-itremainder ALL=(root) NOPASSWD: /usr/bin/systemctl reload php8.3-fpm' > ~/cek-php/itrem-php83.sudo
+  sudo visudo -cf ~/cek-php/itrem-php83.sudo
+  sudo install -o root -g root -m 440 ~/cek-php/itrem-php83.sudo /etc/sudoers.d/jenkins-itremainder-php83
+  sudo visudo -c
+
+PENJELASAN
+  File baru terpisah: file sudoers lama (mis. untuk php8.1) tidak diubah.
+  visudo -cf : validasi file baru SEBELUM masuk sistem
+  install 440: pemilik root, hanya bisa dibaca (sudo mengabaikan izin salah)
+  visudo -c  : validasi seluruh konfigurasi sudo
+
+CEK
+  sudo -u jenkins-itremainder sudo -n /usr/bin/systemctl reload php8.3-fpm && echo SUDO OK
+  -> SUDO OK
+
+JIKA BELUM SESUAI
+  "parsed OK" tidak muncul: JANGAN install, perbaiki isi file.
+  Path systemctl berbeda (command -v systemctl): sesuaikan isi file.
+
+----------------------------------------------------------------------
+P15. (OPSIONAL) MOUNT FOLDER BUKTI BAYAR
+  CATATAN DEV: di svr-ctc-dev mount SUDAH dibuat admin di /mnt/SYSTEM
+  (//172.16.10.24/it/IT INFRA/All Tagihan/SYSTEM, cifs vers=3.0, akun
+  layanan it.rem, uid=1002 jenkins-itremainder, gid=33 www-data,
+  file_mode=0664, dir_mode=0775); uji tulis www-data OK; .env memakai
+  INVOICE_SHARE_PATH=/mnt/SYSTEM. Di prod CEK DULU "findmnt -t cifs"
+  sebelum membuat mount baru; bila sudah ada cukup uji tulis + isi .env.
+----------------------------------------------------------------------
+TUJUAN
+  Bukti bayar disimpan di share \\172.16.10.24\it\IT INFRA\All Tagihan\SYSTEM.
+  Linux tidak bisa memakai path \\..., jadi share di-mount jadi folder.
+  Boleh dikerjakan SETELAH aplikasi berjalan (sementara INVOICE_DISK=local).
+
+PERINTAH
+  apt install -s cifs-utils | grep -E '^(Inst|Remv)'
+  sudo apt install -y cifs-utils
+  sudo mkdir -p /mnt/itrem-tagihan
+  sudo nano /etc/cifs-itrem
+      username=<user_share>
+      password=<password_share>
+      domain=<domain>
+  sudo chmod 600 /etc/cifs-itrem
+  id -u www-data; id -g www-data       (biasanya 33 / 33)
+  echo '//172.16.10.24/it/IT\040INFRA/All\040Tagihan/SYSTEM /mnt/itrem-tagihan cifs credentials=/etc/cifs-itrem,uid=33,gid=33,file_mode=0660,dir_mode=0770,vers=3.0,_netdev,nofail 0 0' | sudo tee -a /etc/fstab
+  sudo mount -a
+
+CEK
+  sudo -u www-data touch /mnt/itrem-tagihan/.uji-itrem && sudo -u www-data rm /mnt/itrem-tagihan/.uji-itrem && echo "SHARE OK"
+
+JIKA SESUAI
+  Di .env: INVOICE_DISK=invoice_share dan INVOICE_SHARE_PATH=/mnt/itrem-tagihan
+  lalu jalankan perintah "setelah ubah .env" (bagian 10).
+
+JIKA BELUM SESUAI
+  mount error(13): user/password/domain salah.
+  mount error(95): ganti vers=3.0 menjadi vers=2.1.
+
+======================================================================
+8. BAGIAN C - JOB JENKINS PRODUCTION
+======================================================================
+
+----------------------------------------------------------------------
+C1. BUAT JOB itrem-prod
+----------------------------------------------------------------------
+TUJUAN
+  Job prod TERPISAH dari job dev (IT-Reminder), supaya deploy ke prod
+  hanya terjadi saat sengaja ditekan.
+
+LANGKAH
+  1. Jenkins -> New Item -> nama itrem-prod -> Pipeline -> OK.
+  2. Definition: Pipeline script. Tempel Jenkinsfile dari
+     plan/deploy-jenkins.md (versi terbaru), lalu ubah bagian environment:
+
+       REMOTE     = 'jenkins-itremainder@<IP_PROD>'
+       SSH_KEY    = '/var/lib/jenkins/.ssh/itrem_prod_ed25519'
+       SSH        = 'ssh -i /var/lib/jenkins/.ssh/itrem_prod_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes'
+       BASE       = '/var/www/itremainder'
+       HEALTH_URL = 'http://<IP_PROD>:<PORT_PROD>/up'
+
+  3. Pastikan versi Jenkinsfile sudah memuat 2 perbaikan dari dev:
+     - TIDAK ada baris "php8.3 artisan storage:link --relative --force"
+     - paket ditulis ke "/tmp/$RELEASE.tar.gz" (tar, ls, scp, post always)
+  4. Baris "credentialsId: 'github-itrem'," boleh dihapus bila credential
+     itu tidak ada (clone memakai kunci SSH user jenkins).
+  5. Setiap baris EOF HARUS menempel di kolom paling kiri (tanpa spasi).
+  6. JANGAN aktifkan Poll SCM / webhook untuk prod. Deploy prod manual.
+  7. Save.
+
+PERBEDAAN DEV vs PROD
+  Bagian             DEV (IT-Reminder)              PROD (itrem-prod)
+  Server             172.16.10.39                   <IP_PROD>
+  Kunci SSH          itremainder_ed25519            itrem_prod_ed25519
+  URL health         http://172.16.10.39:9119/up    http://<IP_PROD>:<PORT_PROD>/up
+  Database           db_itrem_dev                   <DB_PROD>
+  Pemicu             manual (boleh otomatis nanti)  SELALU manual
+  WhatsApp           kosong saat uji                grup asli (D4)
+  Sebelum build      -                              backup DB (bagian 10)
+
+----------------------------------------------------------------------
+C2. BUILD NOW + MEMBACA HASIL
+----------------------------------------------------------------------
+LANGKAH
+  itrem-prod -> Build Now -> Console Output.
+
+HASIL YANG DIHARAPKAN PER STAGE
+  Checkout         : commit terbaru main (git log -1)
+  Install          : PHP 8.3.x, composer install, npm ci "added ... packages"
+  Test             : "Tests: 177 passed" (angka bisa bertambah), typecheck bersih
+  Build & Package  : "built in ...", paket ~14M di /tmp
+  Upload           : tanpa error
+  Prepare Release  : PHP 8.3.x, migrate ("Nothing to migrate" / daftar DONE),
+                     optimize DONE
+  Activate         : "Aktif: releases/itrem-N"
+  Health Check     : "Percobaan 1: HTTP 200"
+  Cleanup          : daftar release (maks 5)
+  Akhir            : Finished: SUCCESS
+
+JIKA GAGAL - LIHAT STAGE TERAKHIR (semua pernah terjadi di dev)
+
+  Stage / pesan                                Penyebab -> tindakan
+  -------------------------------------------  ------------------------------------
+  Checkout: Warning CredentialId "github-itrem"  Hanya peringatan. Hapus baris
+    could not be found                           credentialsId, atau buat credential.
+  Install: composer: not found /                 Tool belum ada di Jenkins -> J1.
+    php8.3: not found
+  Install: ekstensi ext-xxx missing              Pasang php8.3-xxx di svr-cicd.
+  Test: tes gagal                                Bug di kode. Perbaiki di dev, push,
+                                                 build ulang. JANGAN lewati tes.
+  Build & Package: tar: .: file changed          Paket ditulis di folder yang diarsip.
+    as we read it                                Pakai versi /tmp/$RELEASE.tar.gz.
+  Upload: Permission denied (publickey)          Kunci SSH -> P10.
+  Prepare: shared/.env belum ada                 P12.
+  Prepare: To enable support for relative        Hapus baris storage:link (tidak
+    links, please install symfony/filesystem     diperlukan ITREM).
+  Prepare: migrate - Login failed /              .env DB_* salah atau hak user DB
+    Database connection [sqlsvr] not configured  kurang -> P9, P12.
+  Activate: sudo: a password is required         P14.
+  Health Check: HTTP 500                         Lihat log (bagian 10). Umumnya:
+                                                 socket Nginx masih php8.1 (P13),
+                                                 APP_KEY kosong (P12), izin storage
+                                                 (P11).
+  Health Check: HTTP 502                         php8.3-fpm mati / socket salah.
+  Health Check: HTTP 000                         Port/firewall/Nginx (P13).
+
+  Rollback otomatis:
+  - Gagal SEBELUM Activate: "Release ini belum aktif, tidak perlu rollback".
+    Aplikasi yang sedang jalan tidak tersentuh.
+  - Gagal SESUDAH Activate: "Rollback ke releases/itrem-<N-1>".
+    PERHATIAN: rollback TIDAK membatalkan migrate database.
+
+======================================================================
+9. BAGIAN D - SETELAH DEPLOY PERTAMA BERHASIL
+======================================================================
+
+----------------------------------------------------------------------
+D1. VERIFIKASI APLIKASI
+----------------------------------------------------------------------
+PERINTAH (di server prod)
+  sudo -iu jenkins-itremainder
+  cd /var/www/itremainder
+  readlink current
+  ls -lt releases/
+  ls -l current/.env current/storage
+  cd current
+  php8.3 artisan about --only=environment
+  php8.3 artisan migrate:status | tail -5
+  exit
+
+CEK
+  readlink           -> releases/itrem-N
+  .env / storage     -> symlink ke shared/
+  about              -> production, debug OFF, URL benar
+  migrate:status     -> semua "Ran"
+  Browser            -> http://<IP_PROD>:<PORT_PROD> menampilkan login,
+                        login NIK + password Bausec berhasil
+
+JIKA BELUM SESUAI
+  Tidak bisa login: cek BAUSEC_URL di .env dan log aplikasi.
+
+----------------------------------------------------------------------
+D2. CRON SCHEDULER
+----------------------------------------------------------------------
+TUJUAN
+  Cron menjalankan "schedule:run" SETIAP MENIT, lalu Laravel memutuskan
+  tugas mana yang waktunya tiba. Tanpa cron TIDAK ADA reminder.
+  Jadwal (dari routes/console.php):
+    reminders:check    harian, jam dari Settings -> Umum (bawaan 09:00 WIB)
+                       -> buat antrean pesan WhatsApp item jatuh tempo
+    whatsapp:health    tiap 5 menit
+                       -> cek koneksi WhatsApp, email bila terputus
+    attachments:purge  harian 00:00
+                       -> hapus permanen bukti bayar lewat masa simpan
+
+KENAPA /etc/cron.d/ DAN USER www-data
+  - File cron.d dibuat dengan satu perintah: tanpa editor, tanpa pilihan
+    editor saat pertama kali. Mudah dilihat (cat), di-backup, dihapus.
+  - www-data = user PHP-FPM, jadi log/cache yang dibuat scheduler tetap
+    bisa ditulis web, dan sebaliknya.
+  - Output ditulis ke scheduler.log supaya bisa dicek cron benar-benar
+    jalan. Dengan ">> /dev/null" kegagalan tidak terlihat.
+
+LANGKAH 1 - CEK DULU (hanya membaca, supaya tidak dobel)
+  ls /etc/cron.d/
+  sudo crontab -u www-data -l
+  test -f /var/www/itremainder/current/artisan && echo "CURRENT OK"
+
+  Benar: belum ada itrem-scheduler; crontab -l "no crontab for www-data"
+  (atau tidak memuat schedule:run ITREM); CURRENT OK (deploy pertama
+  sudah berhasil).
+
+LANGKAH 2 - UJI MANUAL SEKALI (sebagai www-data, persis seperti cron)
+  sudo -u www-data /usr/bin/php8.3 /var/www/itremainder/current/artisan schedule:list
+  sudo -u www-data /usr/bin/php8.3 /var/www/itremainder/current/artisan schedule:run
+
+  Benar: schedule:list menampilkan 3 tugas di atas + waktu berikutnya.
+  schedule:run menampilkan "Running [...]" atau "No scheduled commands are
+  ready to run." (dua-duanya normal). TIDAK boleh ada "Permission denied"
+  atau error.
+
+LANGKAH 3 - PASANG CRON
+  echo '* * * * * www-data cd /var/www/itremainder/current && /usr/bin/php8.3 artisan schedule:run >> /var/www/itremainder/shared/storage/logs/scheduler.log 2>&1' | sudo tee /etc/cron.d/itrem-scheduler
+  sudo chmod 644 /etc/cron.d/itrem-scheduler
+  cat /etc/cron.d/itrem-scheduler
+
+PENJELASAN
+  * * * * *          : setiap menit
+  www-data           : user yang menjalankan. Di /etc/cron.d/ kolom user
+                       WAJIB ada (beda dengan crontab -e)
+  cd .../current     : selalu memakai release aktif, termasuk setelah
+                       deploy atau rollback
+  /usr/bin/php8.3    : path lengkap. Cron tidak memakai PATH login, dan
+                       "php" biasa adalah 8.1
+  >> scheduler.log 2>&1 : output dan error ke log di shared/storage
+  chmod 644          : file cron harus milik root dan tidak bisa ditulis
+                       orang lain; kalau tidak, cron mengabaikannya
+  CATATAN: nama file di /etc/cron.d/ TIDAK BOLEH mengandung titik
+  (mis. itrem.cron diabaikan cron). Pakai itrem-scheduler.
+
+LANGKAH 4 - CEK (tunggu 2 menit)
+  systemctl is-active cron
+  sudo tail -5 /var/www/itremainder/shared/storage/logs/scheduler.log
+  grep CRON /var/log/syslog | grep schedule:run | tail -3
+
+  Benar:
+    cron             -> active
+    scheduler.log    -> bertambah tiap menit: "No scheduled commands are
+                        ready to run." atau "Running [...whatsapp:health]"
+    syslog           -> "(www-data) CMD (cd /var/www/itremainder/current ..."
+                        tiap menit
+
+JIKA SESUAI
+  Lanjut D3. Bila log sudah terbukti jalan dan tidak ingin file log
+  bertambah (sekitar 2-3 MB per bulan), arahkan output ke /dev/null:
+    sudo sed -i 's#>> /var/www/itremainder/shared/storage/logs/scheduler.log#>> /dev/null#' /etc/cron.d/itrem-scheduler
+
+JIKA BELUM SESUAI
+  scheduler.log tidak pernah muncul, syslog kosong:
+    cron tidak aktif (sudo systemctl enable --now cron), izin file bukan
+    644/root, nama file mengandung titik, atau baris tidak diakhiri baris
+    baru (ulangi langkah 3).
+  scheduler.log berisi "Could not open input file: artisan":
+    current belum ada, deploy pertama belum berhasil.
+  "Permission denied" ke storage:
+    ACL belum benar -> P11.
+  reminders:check tidak jalan di jam yang diharapkan:
+    cek jam di Settings -> Umum dan schedule:list (zona Asia/Jakarta).
+
+MENGHENTIKAN SCHEDULER (mis. dev dan prod berbagi database)
+  sudo rm /etc/cron.d/itrem-scheduler
+
+PERHATIAN
+  - Bila dev dan prod memakai DATABASE YANG SAMA, scheduler hanya boleh
+    aktif di SALAH SATU server. Kalau tidak, cek WhatsApp, email
+    peringatan, dan purge berjalan dobel.
+  - Jangan memakai "crontab -u www-data -e" SEKALIGUS dengan file
+    /etc/cron.d/itrem-scheduler: scheduler akan jalan dua kali per menit.
+
+----------------------------------------------------------------------
+D3. QUEUE WORKER (SYSTEMD)
+----------------------------------------------------------------------
+TUJUAN
+  Mengambil job dari tabel jobs (kirim WhatsApp & email).
+
+PERINTAH
+  sudo nano /etc/systemd/system/itrem-queue.service
+
+  [Unit]
+  Description=ITREM queue worker
+  After=network-online.target
+
+  [Service]
+  User=www-data
+  Group=www-data
+  WorkingDirectory=/var/www/itremainder/current
+  ExecStart=/usr/bin/php8.3 artisan queue:work --queue=whatsapp,default --sleep=3 --max-time=3600
+  Restart=always
+  RestartSec=5
+
+  [Install]
+  WantedBy=multi-user.target
+
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now itrem-queue
+
+CEK
+  systemctl status itrem-queue   -> active (running)
+  Setiap deploy, queue:restart membuat worker berhenti dan systemd
+  menyalakannya lagi dengan kode baru.
+
+JIKA BELUM SESUAI
+  journalctl -u itrem-queue -n 50
+
+----------------------------------------------------------------------
+D4. AKTIFKAN WHATSAPP + EMAIL
+----------------------------------------------------------------------
+TUJUAN
+  Reminder dikirim ke grup WhatsApp asli.
+
+MENCARI ID GRUP
+  Cara 1: lihat WHATSAPP_GROUP_ID di .env dev / Settings -> Umum.
+  Cara 2: Swagger {WHATSAPP_API_URL}/api-docs -> Authorize (x-api-key) ->
+          GET /client/getChats/{sessionId} -> cari "isGroup": true ->
+          ambil id._serialized (format 1203...@g.us).
+
+PERINTAH
+  sudo -u jenkins-itremainder nano /var/www/itremainder/shared/.env
+    isi WHATSAPP_API_URL, WHATSAPP_API_KEY, WHATSAPP_SESSION_ID,
+        WHATSAPP_GROUP_ID, WHATSAPP_ALERT_EMAILS, MAIL_*
+  lalu jalankan perintah "setelah ubah .env" (bagian 10).
+
+CEK
+  Settings -> Umum -> Kirim pesan uji -> pesan masuk ke grup.
+
+----------------------------------------------------------------------
+D5. UJI ROLLBACK (sekali, disarankan)
+----------------------------------------------------------------------
+  1. Di job, ubah sementara HEALTH_URL ke .../tidak-ada -> Build Now.
+  2. Harapan: Health Check gagal, Console: "Rollback ke releases/itrem-<N-1>".
+  3. readlink /var/www/itremainder/current -> release sebelumnya.
+  4. Kembalikan HEALTH_URL, Save.
+
+----------------------------------------------------------------------
+D6. BERSIHKAN SISA BUILD GAGAL
+----------------------------------------------------------------------
+  Build yang gagal sebelum ekstrak meninggalkan file itrem-N.tar.gz dan
+  folder release yang tidak aktif. Cleanup otomatis hanya menghapus folder
+  bila jumlah > 5, file .tar.gz tidak.
+  PERINTAH (periksa dulu, hapus satu per satu, JANGAN hapus release aktif)
+    sudo -iu jenkins-itremainder
+    cd /var/www/itremainder
+    readlink current
+    ls -l releases/
+    rm -f releases/itrem-<N>.tar.gz
+    rm -rf releases/itrem-<N>        (hanya yang BUKAN current)
+    exit
+
+======================================================================
+10. PERAWATAN
+======================================================================
+
+Setelah ubah shared/.env (config di-cache oleh optimize):
+  sudo -iu jenkins-itremainder
+  cd /var/www/itremainder/current
+  php8.3 artisan optimize
+  sudo -n /usr/bin/systemctl reload php8.3-fpm
+  php8.3 artisan queue:restart
+  exit
+
+Lihat log aplikasi:
+  sudo tail -f /var/www/itremainder/shared/storage/logs/laravel-$(date +%F).log
+
+Lihat log Nginx:
+  sudo tail -n 50 /var/log/nginx/itremainder_error.log
+
+Lihat log worker:
+  journalctl -u itrem-queue -f
+
+Lihat log scheduler (cron):
+  sudo tail -f /var/www/itremainder/shared/storage/logs/scheduler.log
+
+Hentikan / aktifkan scheduler:
+  sudo rm /etc/cron.d/itrem-scheduler      (aktifkan lagi: D2 langkah 3)
+
+Rollback manual:
+  sudo -iu jenkins-itremainder
+  cd /var/www/itremainder && ls -1dt releases/*/
+  ln -sfn releases/itrem-<N> current.new && mv -Tf current.new current
+  sudo -n /usr/bin/systemctl reload php8.3-fpm
+  php8.3 current/artisan queue:restart
+  exit
+
+Sebelum deploy yang berisi migration baru:
+  Backup database prod (SSMS / admin DB). Rollback aplikasi TIDAK
+  membatalkan perubahan tabel.
+
+======================================================================
+11. RINGKASAN YANG SUDAH DIUBAH DI SERVER DEV (2026-12-08)
+======================================================================
+
+svr-cicd (Jenkins)
+  - "php" dikunci ke 8.1 (manual)
+  - repo ondrej ditambah manual (/etc/apt/keyrings/ondrej-php.asc +
+    /etc/apt/sources.list.d/ondrej-php.list)
+  - php8.3-cli + ekstensi, libgd3 naik 2.3.0 -> 2.3.3
+  - Composer 2.11.3 di /usr/local/bin/composer
+  - Node 20.20.2 (NodeSource; ikut gnupg, apt-transport-https)
+
+svr-ctc-dev (server app)
+  - "php" dikunci ke 8.1; php8.3 + php8.3-fpm 8.3.37
+  - sqlsrv + pdo_sqlsrv 5.12.0 untuk 8.3 (dipasang manual dari .libs)
+  - folder /var/www/itremainder/{releases,shared} + ACL
+  - Nginx sites-available/itremainder: socket php8.3 + $realpath_root
+    (backup: ~/bariq/cek-php/itremainder.nginx.bak)
+  - /etc/sudoers.d/jenkins-itremainder-php83 (file lama php8.1 tetap)
+  - shared/.env (production, db_itrem_dev)
+  - Backup /etc/php + /etc/nginx di ~/bariq/cek-php
+  - Server meminta reboot (kernel baru) - keputusan admin/senior
+
+Belum dikerjakan di dev: cron scheduler, queue worker, WhatsApp, mount
+share bukti bayar, uji rollback.
+
+Akhir dokumen.
