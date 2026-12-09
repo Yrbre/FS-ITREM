@@ -1,0 +1,53 @@
+<?php
+
+// Bab manual per role, berurutan (plan/m13 §3). Judul bab = heading `#` pertama di file, tanpa nomor (nomor ditambahkan saat render).
+// File berawalan `99-` adalah lampiran: tidak diberi nomor.
+return [
+    'admin' => [
+        '01-pengenalan.md',
+        '02-tampilan.md',
+        '03-dashboard.md',
+        '04-items-kelola.md',
+        '05-bayar.md',
+        '06-pembayaran.md',
+        '06a-pembayaran-admin.md',
+        '07-export.md',
+        '08-kalender.md',
+        '09-master-data.md',
+        '10-profil.md',
+        '11-reminder.md',
+        '11a-kirim-ulang.md',
+        '12-settings-umum.md',
+        '12a-edit-panduan.md',
+        '13-settings-user.md',
+        '14-faq.md',
+        '99-lampiran-teknis.md',
+    ],
+    'staff' => [
+        '01-pengenalan.md',
+        '02-tampilan.md',
+        '03-dashboard.md',
+        '04-items-kelola.md',
+        '05-bayar.md',
+        '06-pembayaran.md',
+        '07-export.md',
+        '08-kalender.md',
+        '09-master-data.md',
+        '10-profil.md',
+        '11-reminder.md',
+        '14-faq.md',
+    ],
+    'manager' => [
+        '01-pengenalan.md',
+        '02-tampilan.md',
+        '03-dashboard.md',
+        '04-items-lihat.md',
+        '06-pembayaran.md',
+        '07-export.md',
+        '08-kalender.md',
+        '09-master-data.md',
+        '10-profil.md',
+        '11-reminder.md',
+        '14-faq.md',
+    ],
+];
